@@ -13,7 +13,9 @@ Perché si può essere aggressivi: con gx-sccache (catena disco + S3) ricompilar
 lock di cargo (.cargo-lock, .cargo-build-lock, .cargo-artifact-lock) e lock di progetto in cima alla target
 (es. .athena-cargo.lock) presi in esclusiva e tenuti per tutta la cancellazione, nessun processo con
 eseguibile o cwd dentro la target, nessun cargo vivo nello stesso repo (cargo test esegue i binari dopo
-aver lasciato il lock) o con CARGO_TARGET_DIR uguale. Le target della CI (~/ci) non sono sotto le radici.
+aver lasciato il lock) o con CARGO_TARGET_DIR uguale. Il timer di installa.sh passa anche ~/ci/cache/cargo-target:
+un job CI esporta la sua CARGO_TARGET_DIR (quindi è protetto mentre gira) e ricompila le dipendenze da sccache
+S3 come gli agenti; prima ne era fuori e cresceva senza tetto (8,6 GB il 2026-10-28).
 """
 import argparse, fcntl, os, re, shutil, sys, time
 

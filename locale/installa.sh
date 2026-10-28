@@ -78,7 +78,7 @@ Description=Pulizia delle target cargo di build a mano e agenti (build-kit/local
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/python3 $kit/sorveglia-sccache.py
-ExecStart=/usr/bin/python3 $kit/pulisci-target.py --attesa 540
+ExecStart=/usr/bin/python3 $kit/pulisci-target.py --attesa 540 --radice $HOME/repos --radice /tmp --radice $HOME/ci/cache/cargo-target
 Nice=19
 IOSchedulingClass=idle
 EOF
