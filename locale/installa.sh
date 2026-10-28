@@ -10,6 +10,8 @@
 #   ~/.local/bin/gx-cc-lld         → symlink a locale/gx-cc-lld (linker: lld del toolchain, fuori dalla CI)
 #   ~/.cargo/config.toml           → build.rustc-wrapper, build.incremental = false e linker dell'host (file generato)
 #   ~/ci/tools/bin/sccache         → stessa versione e sha256 di setup/action.yml, se manca
+#   ~/.gradle/init.d/gx-remote-cache.gradle → copia di setup/gx-remote-cache.gradle: le build Gradle a mano e
+#                                    degli agenti usano la build cache del bucket (URL dal file d'ambiente)
 #   timer di utente gx-pulisci-target (ogni 10 minuti) → locale/pulisci-target.py
 #                                    e locale/sorveglia-sccache.py (riavvia il server 4227 se bloccato)
 set -euo pipefail
@@ -92,6 +94,10 @@ OnUnitActiveSec=10min
 [Install]
 WantedBy=timers.target
 EOF
+# Copia, non symlink: setup la sovrascrive con `cp` nei job CI, e attraverso un link cambierebbe il file del repo.
+gradle_init=${GRADLE_USER_HOME:-$HOME/.gradle}/init.d
+mkdir -p "$gradle_init"
+cmp -s "$kit/../setup/gx-remote-cache.gradle" "$gradle_init/gx-remote-cache.gradle" || cp "$kit/../setup/gx-remote-cache.gradle" "$gradle_init/gx-remote-cache.gradle"
 systemctl --user daemon-reload
 systemctl --user enable --now gx-pulisci-target.timer >/dev/null
-echo "installato: $bin/gx-sccache, $cfg, timer gx-pulisci-target"
+echo "installato: $bin/gx-sccache, $cfg, $gradle_init/gx-remote-cache.gradle, timer gx-pulisci-target"

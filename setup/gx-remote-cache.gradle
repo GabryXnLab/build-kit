@@ -1,7 +1,16 @@
-// Installato da build-kit/setup in $GRADLE_USER_HOME/init.d/. Senza GX_REMOTE_CACHE non fa niente: le
-// build lanciate a mano sulla macchina restano come prima. GX_REMOTE_CACHE è l'URL (PAR) del prefisso
-// v1/gradle/build-cache/ del bucket (docs/cache-contract.md); setup non la imposta con clear_cache.
+// Installato da build-kit/setup (job CI) e da locale/installa.sh (build a mano e degli agenti) in
+// $GRADLE_USER_HOME/init.d/. GX_REMOTE_CACHE è l'URL (PAR) del prefisso v1/gradle/build-cache/ del bucket
+// (docs/cache-contract.md); setup non la imposta con clear_cache. Fuori dalla CI, senza GX_REMOTE_CACHE, l'URL
+// si legge da GRADLE_REMOTE_CACHE_URL del file d'ambiente della macchina, come fa gx-sccache per S3: in un job
+// CI il file non si legge mai, così clear_cache resta una cache spenta.
 def remoteUrl = System.getenv('GX_REMOTE_CACHE')
+if (!remoteUrl && !System.getenv('GITHUB_ACTIONS')) {
+    def envFile = new File(System.getenv('GX_CACHE_ENV') ?: "${System.getProperty('user.home')}/secrets/oci-build-cache.env")
+    if (envFile.canRead()) {
+        def line = envFile.readLines().find { it.startsWith('GRADLE_REMOTE_CACHE_URL=') }
+        remoteUrl = line?.substring('GRADLE_REMOTE_CACHE_URL='.length())?.trim()?.replaceAll(/^["']|["']$/, '')
+    }
+}
 if (remoteUrl) {
     gradle.settingsEvaluated { settings ->
         settings.buildCache {
