@@ -3,7 +3,7 @@
 
 sccache 0.18 può perdere i token del suo jobserver interno (visto il 2026-10-23 dopo client uccisi a metà
 compilazione): il server accetta ancora le connessioni ma ogni compilazione aspetta un token che non
-arriva, e i client restano fermi per ore a CPU 0. Bloccato = fra due passaggi del timer (10 min) stesso
+arriva, e i client restano fermi per ore a CPU 0. Bloccato = fra due passaggi del timer (2 min) stesso
 PID, client rustc in attesa, nessun processo figlio e tempo di CPU fermo. Ucciso il server, il client
 successivo ne avvia uno nuovo; i client già appesi falliscono e cargo va rilanciato.
 """

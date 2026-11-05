@@ -13,7 +13,8 @@
 #   ~/.gradle/init.d/gx-remote-cache.gradle → copia di setup/gx-remote-cache.gradle: le build Gradle a mano e
 #                                    degli agenti usano la build cache del bucket (URL dal file d'ambiente)
 #   timer di utente gx-pulisci-target (ogni 10 minuti) → locale/pulisci-target.py
-#                                    e locale/sorveglia-sccache.py (riavvia il server 4227 se bloccato)
+#   timer di utente gx-sorveglia-sccache (ogni 2 minuti) → locale/sorveglia-sccache.py (riavvia il server
+#                                    4227 se bloccato)
 set -euo pipefail
 kit=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 bin=$HOME/.local/bin
@@ -23,7 +24,7 @@ mark="# Generato da build-kit/locale/installa.sh"
 
 if [ "${1:-}" = --verifica ]; then
   ls -l "$bin/gx-sccache"; cat "$cfg"
-  systemctl --user list-timers gx-pulisci-target.timer --no-pager
+  systemctl --user list-timers gx-pulisci-target.timer gx-sorveglia-sccache.timer --no-pager
   "$bin/gx-sccache" --show-stats | grep -E 'Cache location|Compile requests |Cache hits  |Cache misses  '
   df -h /
   exit 0
@@ -77,7 +78,6 @@ Description=Pulizia delle target cargo di build a mano e agenti (build-kit/local
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/python3 $kit/sorveglia-sccache.py
 ExecStart=/usr/bin/python3 $kit/pulisci-target.py --attesa 540 --radice $HOME/repos --radice /tmp --radice $HOME/ci/cache/cargo-target
 Nice=19
 IOSchedulingClass=idle
@@ -94,10 +94,33 @@ OnUnitActiveSec=10min
 [Install]
 WantedBy=timers.target
 EOF
+# Timer proprio e non dentro gx-pulisci-target: a 10 minuti un cargo bloccato restava fermo 10-20 minuti
+# (journal del 2026-11-04 e 05). Bloccato = stesso PID e CPU ferma fra due passaggi, quindi 2-4 minuti.
+cat > "$units/gx-sorveglia-sccache.service" <<EOF
+$mark
+[Unit]
+Description=Riavvio del server sccache degli agenti se bloccato (build-kit/locale)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 $kit/sorveglia-sccache.py
+EOF
+cat > "$units/gx-sorveglia-sccache.timer" <<EOF
+$mark
+[Unit]
+Description=Controllo del server sccache degli agenti ogni 2 minuti
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=2min
+
+[Install]
+WantedBy=timers.target
+EOF
 # Copia, non symlink: setup la sovrascrive con `cp` nei job CI, e attraverso un link cambierebbe il file del repo.
 gradle_init=${GRADLE_USER_HOME:-$HOME/.gradle}/init.d
 mkdir -p "$gradle_init"
 cmp -s "$kit/../setup/gx-remote-cache.gradle" "$gradle_init/gx-remote-cache.gradle" || cp "$kit/../setup/gx-remote-cache.gradle" "$gradle_init/gx-remote-cache.gradle"
 systemctl --user daemon-reload
-systemctl --user enable --now gx-pulisci-target.timer >/dev/null
-echo "installato: $bin/gx-sccache, $cfg, $gradle_init/gx-remote-cache.gradle, timer gx-pulisci-target"
+systemctl --user enable --now gx-pulisci-target.timer gx-sorveglia-sccache.timer >/dev/null
+echo "installato: $bin/gx-sccache, $cfg, $gradle_init/gx-remote-cache.gradle, timer gx-pulisci-target e gx-sorveglia-sccache"
