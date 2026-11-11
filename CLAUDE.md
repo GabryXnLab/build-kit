@@ -7,63 +7,44 @@ I **componenti comuni delle build** di tutti i progetti dell'organizzazione: ci�
 cache, cosa vuol dire «pulire») sta qui una volta sola, come azioni composite, più lo
 script che lancia più build insieme. È il posto da cui parte chi scrive o rivede un
 workflow di build: la sezione «Come si scrive una build» è il modello da seguire.
+Contiene anche il **sistema di pubblicazione** comune (repo privato → specchio pubblico, sezione
+«Pubblicare un progetto») e il kit delle build Rust a mano e degli agenti sulla macchina (`locale/`).
 
-Contiene anche il **sistema di pubblicazione** comune: un repo privato di sviluppo che
-porta `main` in uno specchio pubblico come PR di un commit solo, con uno scanner anti-fuga,
-e i template per build e release dello specchio (sezione «Pubblicare un progetto»).
-
-`README.md` ha l'uso; questo file i vincoli e il perché.
+`README.md` ha l'uso (input e output delle azioni); questo file i vincoli e il perché, i documenti
+in `docs/` il dettaglio di ogni area. Il repo è **pubblico**: ciò che si scrive qui lo legge chiunque.
 
 ## Stack
 
-Azioni composite di GitHub Actions (bash con `set -euo pipefail`), uno script bash, un
-reusable workflow e uno script `python3` di sola libreria standard. Nessuna dipendenza,
-niente da compilare.
-
-## Struttura
-
-```text
-setup/action.yml     worker (max_workers), cache condivise della macchina, clear_cache di sola esecuzione,
-                     cache remota facoltativa (remote_cache); gx-remote-cache.gradle è il suo init script
-docs/cache-contract.md  prefissi, metadati e pulizia del bucket della cache remota
-nix-env/action.yml   carica nel job il devShell di un flake del progetto (profilo ohos): GITHUB_ENV/GITHUB_PATH, in cache per hash
-pick-runner/         sceglie il runner (nexus-core, ohos, Ubicloud): action.yml, pick_runner.py, tests/ con fixture dell'API
-x86-64/action.yml    lanciatore per binari x86-64 sul runner ARM64: Box64 (default) o QEMU 10
-summary/             riassunto di cache e tempi a fine job (step summary + output `line`): action.yml, summary.sh
-notify/              esito su Telegram (action.yml + notify.sh): copia pubblica di ci-bot/notify
-bin/ci-batch         lancia le build di più progetti in un colpo (gh workflow run)
-locale/              build Rust a mano e degli agenti sulla macchina self-hosted: installa.sh (idempotente) mette
-                     gx-sccache come rustc-wrapper in ~/.cargo/config.toml (sccache porta 4227, disco 2G + S3
-                     v1/rust/sccache/<arch>/ come la CI, incrementale spento, CARGO_TARGET_DIR tolta dalla chiave),
-                     gx-cc-lld come linker dell'host (lld del toolchain, inerte nei job CI);
-                     sorveglia-sccache.py nello stesso timer riavvia il server 4227 se si blocca (token del jobserver persi)
-                     e il timer di utente gx-pulisci-target (pulisci-target.py: incrementali, test, target ferme,
-                     profili sotto 25/10 GB liberi; mai con lock di cargo o di progetto occupati)
-public-sync/         specchio pubblico: sync.py (piano, commit, scanner), patterns generici,
-                     test_sync.py, action.yml che dà al job la cartella dello script
-.github/workflows/public-sync.yml   il reusable del sync: fetch, push, PR, issue, notifica
-flake.nix, nix/      toolchain di build comuni (Nix): devShell di progetto da rust-toolchain.toml + moduli gpui/android/go
-templates/publish/   da copiare in un progetto: wrapper del sync, exclude/patterns/allow
-                     d'esempio, build e release dello specchio per flutter/, desktop/, expo/
-```
+Azioni composite di GitHub Actions (bash con `set -euo pipefail`), script bash, reusable workflow,
+script `python3` di sola libreria standard, un flake Nix. Nessuna dipendenza, niente da compilare.
 
 ## Comandi
 
 ```bash
 python3 -c "import yaml,glob; [yaml.safe_load(open(f)) for f in glob.glob('*/action.yml')]"
 python3 -B -m unittest discover -s pick-runner/tests   # pick-runner con risposte finte dell'API
+bash s3-cache/tests/test.sh                            # s3-cache offline, con un s5cmd finto
 bash -n bin/ci-batch && bin/ci-batch --list
 bash -n notify/notify.sh && shellcheck notify/notify.sh
 python3 -m py_compile public-sync/sync.py && python3 -B -m unittest public-sync/test_sync.py
 actionlint .github/workflows/*.yml   # i template: copiati in un repo finto, placeholder sostituiti
+locale/installa.sh --verifica        # stato di sccache, timer e disco delle build a mano, senza cambiare nulla
 ```
 
-## Runner, cache remota, toolchain Nix
+## Dove sta cosa
 
-- Scelta del runner (`pick-runner`, allowlist Ubicloud, sentinella di ohos): [`docs/pick-runner.md`](docs/pick-runner.md).
-- Cache remota di `setup`, archivi `s3-cache`, chiavi di sccache fra runner: [`docs/cache-remota.md`](docs/cache-remota.md);
-  contratto del bucket: [`docs/cache-contract.md`](docs/cache-contract.md).
-- Flake `lib.mkDevShell`, moduli `nix/`, azione `nix-env`, adozione in un progetto: [`docs/nix.md`](docs/nix.md).
+| Area | File | Vincoli e perché |
+| :--- | :--- | :--- |
+| Worker, cache condivise, `clear_cache` di sola esecuzione, cache remota facoltativa (`remote_cache`) | `setup/` (`gx-remote-cache.gradle` è l'init script della cache remota, `gx-task-stats.gradle` dei conteggi Gradle) | sotto, §Note architetturali |
+| Cache remota di `setup`, archivi di dipendenze (`s3-cache/`), chiavi di sccache fra runner | `setup/`, `s3-cache/` | [`docs/cache-remota.md`](docs/cache-remota.md); bucket: [`docs/cache-contract.md`](docs/cache-contract.md) |
+| Riassunto di cache (`summary`): formato stabile della riga `cache_summary` | `summary/` | [`docs/cache-remota.md`](docs/cache-remota.md#riassunto-di-cache-summary) |
+| Scelta del runner (nexus-core, ohos, Ubicloud), allowlist Ubicloud, sentinella di ohos | `pick-runner/` (`ubicloud-repos.txt`, `tests/` con fixture dell'API) | [`docs/pick-runner.md`](docs/pick-runner.md) |
+| Binari x86-64 sul runner ARM64: Box64, QEMU 10 di riserva | `x86-64/` | [`docs/x86-64.md`](docs/x86-64.md) |
+| Toolchain Nix comuni: `lib.mkDevShell`, moduli gpui/android/go, azione `nix-env` | `flake.nix`, `nix/`, `nix-env/` | [`docs/nix.md`](docs/nix.md) |
+| Esito su Telegram | `notify/` (copia pubblica di `ci-bot/notify`) | sotto, «Il repo è pubblico» |
+| Più build in un colpo (`gh workflow run`) | `bin/ci-batch` (tabella `TARGETS`) | `README.md` §Per chi lo mantiene |
+| Build Rust e Gradle a mano e degli agenti sulla macchina: sccache con la cache S3 della CI, linker lld, pulizia delle target, sorveglianza di sccache | `locale/` | intestazioni di `installa.sh`, `gx-sccache`, `pulisci-target.py`, `sorveglia-sccache.py` |
+| Pubblicare un progetto: repo privato + specchio pubblico (sync, scanner, secret, checklist) | `public-sync/`, `.github/workflows/public-sync.yml`, `templates/publish/` | [`docs/pubblicare.md`](docs/pubblicare.md) |
 
 ## Architettura delle build
 
@@ -144,18 +125,15 @@ parallelo e cache della macchina in comune. `runner: github` resta l'eccezione.
   `ubuntu-latest`/`ubuntu-24.04` (tolte il 2026-10-21 dal primo, che prendeva anche job
   destinati a GitHub): quei job consumano minuti GitHub.
 
-## Riassunto di cache (`summary`)
-
-Formato stabile della riga `cache_summary` e significato dei token: [`docs/cache-remota.md`](docs/cache-remota.md#riassunto-di-cache-summary).
-
 ## Come si scrive una build (modello per progetti nuovi)
 
 1. **Il progetto ha un thin wrapper** in `.github/workflows/`: solo `workflow_dispatch`,
    input `choice`/`boolean`, `run-name` con le scelte, `uses: GabryXnLab/<stack>-ci/…@main`,
-   secret passati per nome (mai `secrets: inherit`). Se lo stack non ha un reusable, si
+   secret passati per nome (non `secrets: inherit`: fra owner diversi arrivano vuoti, senza errore). Se lo stack non ha un reusable, si
    crea `<stack>-ci` con lo stesso schema, non si mette la logica nel progetto.
 2. **Input comuni, uguali ovunque** (nome, valori, significato):
-   - `runner`: `self-hosted` (default) | `github`;
+   - `runner`: `self-hosted` (default) | `github`; i reusable accettano anche `auto` (job `pick`,
+     [`docs/pick-runner.md`](docs/pick-runner.md)) e `setup` i profili `ohos` e `ubicloud`;
    - `max_workers`: `auto` (default) | `2` | `4`;
    - `clear_cache`: boolean, semantica di `setup` (cartelle del progetto sì, cache
      condivise mai).
@@ -179,7 +157,8 @@ Formato stabile della riga `cache_summary` e significato dei token: [`docs/cache
    `flutter-update` pulisce perché committa con `git add -A`.
 4. **Niente installazioni di sistema dal workflow** su nexus-core: SDK condivisi
    (`/opt/android-sdk`, `~/sdk/flutter`) si usano, non si modificano; gli strumenti propri
-   della CI stanno in `~/ci/tools` e l'azione che li usa sa installarli da sola.
+   della CI stanno in `~/ci/tools` e l'azione che li usa sa installarli da sola. Gli SDK sono
+   condivisi con altri servizi della macchina: una modifica da una build li cambia per tutti.
 5. **Parità fra progetti dello stesso stack** (oggi: Ascend e Riftgate su `expo-ci`,
    Kagami su `flutter-ci`, Riftgate desktop su `desktop-ci`, Riftgate Android nativo su
    `android-ci`): stessi input, stesse
@@ -190,11 +169,8 @@ Formato stabile della riga `cache_summary` e significato dei token: [`docs/cache
 6. **Si misura prima e dopo**: tempi per step (`gh run view <id> --json jobs`) e, dentro
    la build, il log verboso con i tempi (per Flutter `-v`, per Gradle `--profile`).
 
-## Pubblicare un progetto: repo privato + specchio pubblico
-
-Sync, scanner, scelte, secret, checklist per un progetto nuovo e stato per stack: [`docs/pubblicare.md`](docs/pubblicare.md).
-
 ## Convenzioni
 
-Nomi di input in inglese, descrizioni e commenti in italiano; i commenti spiegano il
-perché. Commit atomici, messaggi in italiano.
+Nomi di input in inglese, descrizioni e commenti in italiano. Un cambio a un vincolo qui si porta
+nei `CLAUDE.md` dei `<stack>-ci` che lo ripetono e, se cambia lo stato dei runner, nella wiki
+`infra-wiki` (`GitHub/BUILD.md`).
