@@ -273,7 +273,7 @@ In [`templates/publish/`](templates/publish/), da copiare nel privato (il sync l
 | Tauri | [`desktop/build.yml`](templates/publish/desktop/build.yml), [`desktop/release.yml`](templates/publish/desktop/release.yml) | bundle di ogni merge e release, su `desktop-ci` con `runner_type: github` |
 | Expo | [`expo/build.yml`](templates/publish/expo/build.yml) | build su EAS, a mano: nel pubblico il self-hosted non c'è |
 
-La checklist per pubblicare un progetto nuovo (scanner in locale, commit iniziale senza storia, secret, prova a secco, prima PR) è in [`CLAUDE.md`](CLAUDE.md#checklist-per-un-progetto-nuovo).
+La checklist per pubblicare un progetto nuovo (scanner in locale, commit iniziale senza storia, secret, prova a secco, prima PR) è in [`CLAUDE.md`](docs/pubblicare.md#checklist-per-un-progetto-nuovo).
 
 </details>
 

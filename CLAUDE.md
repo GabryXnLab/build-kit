@@ -58,81 +58,12 @@ python3 -m py_compile public-sync/sync.py && python3 -B -m unittest public-sync/
 actionlint .github/workflows/*.yml   # i template: copiati in un repo finto, placeholder sostituiti
 ```
 
-## Scelta del runner (pick-runner, in sviluppo sul branch auto-runner)
+## Runner, cache remota, toolchain Nix
 
-Ordine nexus-core, ohos, `ubicloud-standard-<N>`; per i repo in allowlist nexus-core, `ubicloud-standard-<N>`, ohos (Ubicloud
-sempre pronto, ohos può essere spento): il primo livello con capacità libera, cioè runner
-`online` e non `busy` con la sua etichetta meno i job `queued` che la chiedono nei `repos` dati. Per i repo in allowlist nexus
-è contato per **macchina** (le due istanze sono le stesse 4 CPU): libero solo se nessuna istanza è `busy` e nessun job è in
-coda con la sua etichetta, quindi la seconda build lanciata insieme va su Ubicloud; fuori allowlist si conta per istanza e la
-seconda build si affianca (meglio che la coda). nexus è
-ARM64 e ohos X64: per le build che producono un binario dell'host (desktop) `target_arch` esclude il
-livello di architettura sbagliata; per Android/EAS resta `any`. `allow=nexus` serve alle firme che esistono
-solo su nexus-core. Senza token o con l'API in errore: avviso e nexus (o Ubicloud se nexus è escluso
-dall'architettura). **Allowlist Ubicloud**: `pick-runner/ubicloud-repos.txt` (un repo per riga, `#` commenti) elenca i repo
-che possono usare Ubicloud; per gli altri (`github.repository`, o input `repo`) il livello è escluso: solo nexus e ohos e,
-se pieni, coda su nexus. Un repo nuovo si aggiunge a quel file. `setup` accetta già `runner: ohos` (ramo self-hosted) e `ubicloud` (come github).
-**Sentinella**: ohos può essere spento ma ancora `online` per GitHub. `ci-bot` annulla il run con un job in coda su `ohos`
-da più di 10 minuti e lo rilancia per intero (`rerun`, nuovo tentativo, stessi input); `pick-runner` dal tentativo 2 guarda i
-job del tentativo precedente e, se uno con etichetta `ohos` è stato annullato senza runner, toglie `ohos` da `allow`. Nessun
-input da ricostruire: serve il rilancio completo (non `rerun-failed-jobs`), altrimenti `pick` non rigira.
-
-## Cache remota (in sviluppo sul branch auto-runner)
-
-`setup` con `remote_cache: true` usa un bucket S3 (contratto in `docs/cache-contract.md`). Credenziali: input
-`cache_env` (testo del `.env`, da un secret per nome) o il file della macchina; si leggono solo le chiavi note,
-si mascherano, e senza si salta. Gradle: `HttpBuildCache` verso un URL pre-autenticato (PAR OCI di tipo prefisso,
-lettura e scrittura su `v1/gradle/build-cache/`, una chiave mancante dà 404 = miss), attivo su ogni profilo e
-in push anche da nexus, che scalda gli altri; l'init script è inerte senza `GX_REMOTE_CACHE`, quindi le build
-a mano non cambiano, e `clear_cache` lo spegne. sccache su S3 con un prefisso per architettura
-(`v1/rust/sccache/<arch>/`): sul self-hosted (nexus-core, ohos) `SCCACHE_MULTILEVEL_CHAIN=disk,s3`, disco davanti e S3
-dietro; sugli effimeri solo S3. La chiave di sccache per Rust contiene cwd, argomenti e variabili `CARGO_*` con i
-percorsi assoluti (sorgenti in `CARGO_HOME`, `OUT_DIR` nella target) e il digest delle librerie del rustc;
-`SCCACHE_BASEDIRS` di 0.18 vale solo per C/C++. Per questo un effimero Linux monta la sua home anche in `/home/ubuntu`
-(bind mount: `getcwd` risolve i symlink) e usa `CARGO_HOME` e target come nexus-core: i crate delle dipendenze danno
-hit fra nexus-core e Ubicloud arm64; quelli del workspace no (stanno nel checkout, percorso diverso per runner). ohos
-non fa hit con gli altri: il rustc di Nix (rust-overlay) è ripatchato da `autoPatchelfHook`, quindi il digest delle
-librerie differisce da quello di rustup.
-
-## Archivi di dipendenze (`s3-cache`)
-
-`s3-cache` ripristina e salva su `v1/deps/` (contratto in `docs/cache-contract.md`) gli archivi `.tar.zst` di pnpm-store,
-pub-cache, gradle-modules/wrapper e cargo-registry, con `s5cmd` fissato per sha256 e chiave = hash dei lockfile più
-versione dello strumento (ripiego su un prefisso più largo). Lo usano i reusable solo con `runner=auto` e profilo diverso
-da nexus (nexus ha il disco caldo); senza credenziali salta. Test offline: `bash s3-cache/tests/test.sh`.
-
-## Toolchain Nix comuni (flake)
-
-`flake.nix` espone `lib.mkDevShell { system; toolchain; modules; android; extraPackages; }`: un devShell
-con Rust letto dal `rust-toolchain.toml` del progetto (rust-overlay: versione, target e componenti), più moduli
-facoltativi in `nix/`: `gpui` (librerie di GPUI in `LD_LIBRARY_PATH`, mesa di nixpkgs perché il mesa-git di
-chaotic su ohos chiede glibc 2.43, header di dbus/gtk per i crate -sys), `android` (JDK 17, cargo-ndk,
-SDK/NDK minimale da `androidenv` senza emulatore: per l'emulatore c'è il kit `agent-skills/ohos-emulator`; si può
-passare `android.sdk` per usare il suo), `go`. Serve dove la toolchain non si installa con rustup/apt (ohos, NixOS);
-nexus-core e la CI continuano con rustup, che rispetta lo stesso `rust-toolchain.toml`.
-Nel job lo carica l'azione `nix-env` (`nix print-dev-env` del devShell, valutato una volta per hash di
-`flake.nix` + `flake.lock` + `rust-toolchain.toml` in `$HOME/.cache/gx-nix-env/`, poi ripreso dal file); va messa
-PRIMA di `setup`, che aggiunge i suoi `-D` al `GRADLE_OPTS` del devShell. Usata da android-ci e desktop-ci col profilo `ohos`.
-
-Un progetto lo adotta così:
-
-1. `rust-toolchain.toml` nella radice (channel, target, componenti).
-2. `flake.nix` sottile:
-   ```nix
-   { inputs.build-kit.url = "github:GabryXnLab/build-kit";
-     outputs = { build-kit, ... }: { devShells = build-kit.lib.eachSystem (system: {
-       default = build-kit.lib.mkDevShell { inherit system; toolchain = ./rust-toolchain.toml; modules = [ "gpui" ]; };
-     }); }; }
-   ```
-3. `nix flake lock` e commit di `flake.lock` (un solo nixpkgs e un solo rust-overlay: quelli di build-kit). Per
-   aggiornare tutti: `nix flake update build-kit` nel progetto.
-4. Uso: `nix develop` oppure, per script, `nix print-dev-env .#default > env.sh` messo in cache per hash del
-   `flake.lock` e poi `source` (esempio: `scripts/agent/remoto.sh` di Riftgate).
-
-Per impacchettare un binario GPUI: `build-kit.lib.gpuiRuntime pkgs` dà `runtime`, `env` per `makeWrapper`.
-Substituter: bastano `cache.nixos.org` e `nix-community.cachix.org`; se `/etc/nix/nix.conf` ne ha uno
-irraggiungibile, `NIX_CONFIG="substituters = https://cache.nixos.org/ https://nix-community.cachix.org"`.
-La prima valutazione del modulo `android` scarica NDK e build-tools (minuti), poi è in cache.
+- Scelta del runner (`pick-runner`, allowlist Ubicloud, sentinella di ohos): [`docs/pick-runner.md`](docs/pick-runner.md).
+- Cache remota di `setup`, archivi `s3-cache`, chiavi di sccache fra runner: [`docs/cache-remota.md`](docs/cache-remota.md);
+  contratto del bucket: [`docs/cache-contract.md`](docs/cache-contract.md).
+- Flake `lib.mkDevShell`, moduli `nix/`, azione `nix-env`, adozione in un progetto: [`docs/nix.md`](docs/nix.md).
 
 ## Architettura delle build
 
@@ -178,30 +109,9 @@ parallelo e cache della macchina in comune. `runner: github` resta l'eccezione.
 - **Sul self-hosted si va veloci facendo meno lavoro.** Misure su Kagami (APK release,
   26/09): 545 s, di cui 321 di `gen_snapshot` sotto QEMU, 51 di compilazione Dart, il resto
   Gradle quasi tutto dalla build cache. Da qui le regole sotto, in ordine di peso.
-- **Un binario x86-64 si esegue con Box64, verificato, e QEMU 10 di riserva.** Box64
-  traduce il codice e usa la libc nativa: `gen_snapshot` di Flutter 46 s contro 316 s di
-  QEMU, `hermesc` di React Native 43 s contro 95 s, output **identico byte per byte**
-  (confrontato su due `app.dill` di Kagami e su un bundle JS da 9 MB). Ma Box64 ha corse
-  fra thread che emergono solo con la CPU contesa: `gen_snapshot` con i thread paralleli
-  del GC del Dart VM cadeva in «double free or corruption» in CI (dove Gradle compila in
-  parallelo all'AOT) e mai a mano a macchina libera. Riprodotto con quattro processi che
-  occupano la CPU: 4 crash su 4, anche con `BOX64_DYNAREC_STRONGMEM`; 0 su 3 con il GC a
-  un thread. Il master di Box64 cadeva anche senza carico. Regole che ne derivano:
-  - solo una **release fissata** (v0.4.4), mai il master;
-  - un programma multithread gira con meno thread interni possibile (`gen_snapshot`:
-    `--marker_tasks=1 --scavenger_tasks=1 --no-concurrent_mark --no-concurrent_sweep`,
-    che con `--deterministic` non cambiano l'output);
-  - un emulatore si prova **sotto carico**, non a macchina libera: lì il difetto non si
-    vede (bastano quattro `while :; do :; done` in background);
-  - il lanciatore di `x86-64` ripete con QEMU se Box64 esce con errore;
-  - dove un output sbagliato finirebbe su un telefono (`gen_snapshot`), **due esecuzioni
-    in parallelo con ambienti di dimensione diversa**, accettate solo se riescono
-    entrambe e coincidono (wrapper di flutter-ci); costa una CPU in più per ~46 s;
-  - `hermesc` passa col lanciatore semplice: provato identico a QEMU 10 anche sotto
-    carico (attenzione nei confronti: incorpora il percorso del sorgente, quindi si
-    confronta solo a parità di percorso).
-  `emulator: qemu` salta Box64 del tutto. Se Box64 manca o è di un altro commit, l'azione
-  lo compila (~6 min) sotto `~/ci/tools`.
+- **Un binario x86-64 si esegue con Box64 (release fissata v0.4.4), QEMU 10 di riserva.** Box64 è 7 volte più
+  veloce e dà output identico, ma ha corse fra thread visibili solo con la CPU contesa: misure e regole
+  (thread ridotti, prove sotto carico, doppia esecuzione di `gen_snapshot`) in [`docs/x86-64.md`](docs/x86-64.md).
 - **Le cache condivise non si cancellano da una build.** `~/.gradle` (dipendenze,
   trasformazioni e build cache di tutti i progetti Gradle), `~/.pub-cache`, lo store di
   pnpm, `~/.cache/ccache` e `~/.cache/sccache` servono a tutti: `clear_cache` le rende
@@ -236,27 +146,7 @@ parallelo e cache della macchina in comune. `runner: github` resta l'eccezione.
 
 ## Riassunto di cache (`summary`)
 
-A fine job (`if: always()`, prima della notifica) i reusable chiamano `build-kit/summary`: scrive una tabella nel
-`GITHUB_STEP_SUMMARY` e l'output `line`, che il job espone come output `cache_summary` (e il reusable come
-output di `workflow_call`). Serve a ci-bot (storico dei run) e a chi misura senza grep dei log. Formato stabile:
-token `chiave=valore` separati da uno spazio, nessuno spazio dentro un valore, `n/d` se il dato manca.
-
-```text
-runner=<nome> profile=<nexus|ohos|ephemeral> arch=<x64|arm64> stack=<flutter|android|expo|desktop> totale=<N>s
-fasi=<passo>:<N>s,... sccache=hit:<n>,miss:<n>,req:<n>,backend:<s3|local|...>
-gradle=cache:<n>,uptodate:<n>,eseguiti:<n>,altri:<n>,totale:<n> s3=<tipo>:<esito>:<MB>MB:<s>s,...
-```
-
-- `fasi`: i passi del job con durata >= 5 s (slug del nome, `Set up job`/`Post`/`Complete job` esclusi), letti
-  dall'API dei job del run. Il token del run non ha `actions:read`: l'azione usa `RUNNER_PICK_TOKEN` (stesso
-  secret di pick-runner) e senza token o senza `jq` le fasi sono `n/d`.
-- `sccache`: `--show-stats` del server del job (stesse variabili d'ambiente di cargo), con il backend che dichiara.
-  Il log mostra anche `SCCACHE_*` (senza chiavi) e i server vivi: serve a capire quando i conti non tornano.
-- `gradle`: lo scrive l'init script `setup/gx-task-stats.gradle` (installato da `setup`, inerte senza
-  `GX_TASK_STATS`) con una riga per task; funziona anche quando Gradle lo lancia `flutter build` e ne
-  nasconde l'output. `eseguiti` = task realmente eseguiti, `altri` = NO-SOURCE/SKIPPED.
-- `s3`: un elemento per archivio di `s3-cache` (`exact|fallback|miss` al restore, `save-<tipo>:salvato` al
-  salvataggio; MB e secondi); lo scrive `s3cache.sh` in `$RUNNER_TEMP/gx-s3-cache/events.tsv`.
+Formato stabile della riga `cache_summary` e significato dei token: [`docs/cache-remota.md`](docs/cache-remota.md#riassunto-di-cache-summary).
 
 ## Come si scrive una build (modello per progetti nuovi)
 
@@ -302,150 +192,7 @@ gradle=cache:<n>,uptodate:<n>,eseguiti:<n>,altri:<n>,totale:<n> s3=<tipo>:<esito
 
 ## Pubblicare un progetto: repo privato + specchio pubblico
 
-Lo sviluppo sta in un repo privato (`<nome>-private`), il pubblico (`<nome>`) riceve le
-modifiche come PR preparate dal privato. Nato su Kagami, che resta il riferimento: il suo
-`.github/workflows/CLAUDE.md` descrive lo stesso sistema dal lato del progetto.
-
-```text
-repo privato                                              specchio pubblico
-  .github/workflows/public-sync.yml   thin wrapper: push su main, a mano (dry_run)
-    └─ uses: build-kit/.github/workflows/public-sync.yml@main     runner self-hosted
-         └─ uses: build-kit/public-sync@main   sync.py + modelli generici, stessa ref
-  .github/public-sync/{exclude,patterns,allow}   del progetto, mai pubblici
-        ── PR sync/<sha> di un commit, trailer Private-Sync ──→  main
-                                                                  ├─ ci.yml       analisi e test, anche nei fork
-                                                                  ├─ build.yml    ogni merge, runner di GitHub
-                                                                  └─ release.yml  a mano: GitHub Release
-```
-
-### Come funziona il sync
-
-- **Un commit per PR, mai la storia privata.** A ogni push su `main` del privato,
-  `sync.py plan` costruisce l'albero di `main` meno i percorsi di `exclude` e ne fa un
-  commit il cui unico genitore è `main` del pubblico, sul branch `sync/<sha corto>`. Il
-  messaggio elenca i soggetti dei commit privati che toccano file pubblici. Un percorso
-  escluso che esiste nel pubblico resta com'è. Albero uguale = niente da fare; una PR di
-  sync nuova chiude quella ancora aperta.
-- **Il trailer `Private-Sync: <sha>`** (ultima riga del commit e della descrizione della
-  PR, che lo squash usa come messaggio) dice qual è l'ultimo commit privato arrivato: il
-  sync seguente riparte da lì. Merge, squash o rebase vanno bene. Finché il pubblico non
-  ha un trailer vale l'input `baseline`. Se il commit del trailer non è più un antenato
-  (storia privata riscritta) il sync si ferma: si decide a mano.
-- **Lo scanner blocca le fughe**, su ogni file dell'albero, sul messaggio e sulla
-  descrizione. Il rapporto dice file, riga e id del modello, mai il valore. Un soggetto
-  di commit che contiene un modello si omette invece di bloccare (resta per sempre nella
-  storia privata). Eccezioni in `allow`, una per file e id, ciascuna motivata.
-- **Un commit fatto direttamente nel pubblico non si perde.** Se la PR cancellerebbe
-  cambiamenti del pubblico che non vengono da un sync, il sync si ferma, carica la patch
-  come artefatto `public-sync` (30 giorni) e apre o commenta una issue nel privato. Si
-  riporta con `git am`/`git apply`; se il riporto non è identico, il commit nel privato
-  porta `Public-Sync-Accept: <sha di main pubblico>`.
-
-### Scelte
-
-- **Reusable più azione composita, non solo l'uno o l'altra.** Lo script deve girare alla
-  stessa ref di chi lo chiama, e un reusable non conosce la propria (`github.workflow_ref`
-  e `job.workflow_ref` sono del chiamante): un checkout di build-kit dal reusable dovrebbe
-  cablare `main`. Un'azione invece ha `github.action_path`, quindi `public-sync/action.yml`
-  fa una cosa sola: dà al job la cartella con `sync.py` e i modelli generici, scaricata da
-  GitHub insieme all'azione. Tutto il resto sta nel reusable perché lì `failure()`,
-  `job.status` e gli output di step valgono per il job intero, come negli altri reusable, e
-  il runner (`runs_on`) è un input con default. Come per `notify`, il reusable usa
-  `public-sync@main`.
-- **Modelli dello scanner su tre livelli**, sommati: `public-sync/patterns` del kit (solo
-  ciò che è segreto per chiunque: token, chiavi, keystore, configurazioni Firebase; il kit
-  è pubblico e un modello dice già cosa cerca), `patterns` del progetto (ciò che riguarda
-  solo lui) e il secret `PUBLIC_SYNC_PATTERNS` (quelli personali del manutentore, uguali in
-  tutti i progetti: nomi di macchine, indirizzi, email, org dei servizi). Il secret finisce
-  in un file del job con permessi 600, mai negli argomenti né nel log; un modello rotto
-  ferma il sync senza stamparne il testo.
-- **`PUBLIC_SYNC_PATTERNS` è un secret di repo, non d'organizzazione.** Sul piano Free i
-  secret d'org non arrivano ai repo privati, cioè proprio a chi fa il sync. La fonte è un
-  file solo, fuori da ogni repo, fra i segreti del manutentore; si copia in ogni privato
-  con `gh secret set PUBLIC_SYNC_PATTERNS -R <owner>/<privato> < <file>`, e quando cambia
-  si ripete per tutti. Con un piano a pagamento diventa un secret d'org visibile ai soli
-  repo privati, con lo stesso nome, e wrapper e reusable restano uguali. Il wrapper passa
-  `require_extra_patterns: true`: senza il secret il sync fallisce invece di pubblicare
-  senza quei controlli.
-- **Il sync gira solo nei repo privati** (`if: github.event.repository.private`), sul
-  self-hosted: un minuto di git e python che non consuma minuti privati. `ubuntu-latest`
-  lo manderebbe su GitHub (minuti privati); dal 2026-10-21 nessun self-hosted ne ha l'etichetta. Il job
-  non installa niente e gira con `GIT_CONFIG_GLOBAL=/dev/null` e `GH_CONFIG_DIR` nel temp:
-  la config globale della macchina passerebbe a git le credenziali di `gh`, che non devono
-  entrare nel push. Il pubblico si tocca solo con `PUBLIC_SYNC_TOKEN`, mai col
-  `GITHUB_TOKEN`, che serve solo per la issue nel privato.
-- **Nel pubblico build e release girano sui runner di GitHub.** Il runner group «Default»
-  dell'org non serve i repo pubblici, quindi il self-hosted lì non c'è (un wrapper
-  self-hosted portato dal sync resta in coda se lanciato), e un repo pubblico ha minuti
-  gratis, macOS compreso. Per lo stesso motivo lì si usano solo azioni e reusable
-  pubblici: `flutter-ci`, `desktop-ci`, `expo-ci`, `android-ci` e questo repo. Nel privato gli stessi
-  workflow partono solo a mano (un minuto macOS del piano ne vale dieci).
-- **I template stanno qui e non nei `<stack>-ci`**: la pubblicazione attraversa gli stack
-  (il sync è uguale per tutti) e la checklist è una sola. Si copiano, non si referenziano:
-  un template cambiato non tocca i progetti che l'hanno già copiato, e la parità si porta
-  a mano come per i wrapper.
-
-### Secret
-
-| Secret | Dove | Cosa |
-| :--- | :--- | :--- |
-| `PUBLIC_SYNC_TOKEN` | privato | PAT fine-grained, owner l'org, «Only select repositories» = il solo pubblico; Contents, Pull requests e Workflows in lettura e scrittura (senza Workflows GitHub rifiuta ogni sync che tocca `.github/workflows/`). Scade: il sync fallito arriva su Telegram, si rigenera e si rimette con `gh secret set PUBLIC_SYNC_TOKEN -R <owner>/<privato>`. |
-| `PUBLIC_SYNC_PATTERNS` | privato | i modelli personali, vedi sopra. |
-| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | privato e, se si vogliono gli esiti, pubblico | senza, la notifica non parte e il run non avvisa (è il caso di ogni fork). |
-| secret di build (`ANDROID_KEYSTORE*`, `GOOGLE_SERVICES_JSON`, `SENTRY_DSN`, `TAURI_SIGNING_*`, `EXPO_TOKEN`) | pubblico | quelli dei template dello stack; la chiave di release è sempre la stessa, o chi ha l'app non la aggiorna più. |
-
-### Checklist per un progetto nuovo
-
-1. **Privato pronto**: `CLAUDE.md`, niente segreti nei file tracciati. Copiare
-   `templates/publish/public-sync/{exclude,patterns,allow}` in `.github/public-sync/` e
-   riempire `exclude` (il sync stesso, note locali, configurazioni di chi compila, workflow
-   solo del manutentore) e `patterns` (i modelli propri del progetto).
-2. **Prova dello scanner** in locale, sull'albero di `main`:
-   `python3 <build-kit>/public-sync/sync.py scan HEAD --extra-patterns <file dei modelli personali>`.
-   Ogni occorrenza si toglie, si esclude, o diventa un'eccezione motivata in `allow`.
-3. **Crea il pubblico e il commit iniziale** con l'albero filtrato, senza storia: in un
-   clone del privato, `git read-tree HEAD`, `git rm --cached -r -q` dei percorsi esclusi,
-   `git commit-tree $(git write-tree) -m "<Nome>"` e push di quel commit come `main` del
-   pubblico nuovo (vuoto). Lo SHA del commit **privato** di partenza è la `baseline`.
-4. **Secret**: `PUBLIC_SYNC_TOKEN` e `PUBLIC_SYNC_PATTERNS` nel privato (vedi sopra),
-   quelli di build nel pubblico.
-5. **Wrapper**: `templates/publish/public-sync.yml` in `.github/workflows/` del privato,
-   con `app_name`, `public_repo` e `baseline`.
-6. **Build e release dello specchio**: i template dello stack in `.github/workflows/`
-   del privato (arrivano al pubblico col sync), placeholder `<…>` sostituiti.
-7. **Prova a secco**: `gh workflow run public-sync.yml -R <owner>/<privato> -f dry_run=true`,
-   poi il riepilogo del run: file che cambiano, commit, scanner.
-8. **Prima PR**: un push su `main` (o il run senza `dry_run`); si controlla la PR nel
-   pubblico, si unisce, e da lì il trailer sostituisce la baseline. `build.yml` parte sul
-   merge: si verificano gli artefatti (firma con `apksigner verify --print-certs`, per
-   esempio).
-9. **Release**: si alza la versione nel privato, il sync la porta, e dal pubblico si
-   lancia `release.yml` a mano su `main`.
-
-Da ricordare: i commit fatti col `GITHUB_TOKEN` (per esempio un aggiornamento delle
-dipendenze che committa da solo) non fanno partire workflow, quindi nemmeno il sync: va
-lanciato a mano o aspetta il push seguente.
-
-### Cosa c'è per ogni stack
-
-- **Flutter** (`templates/publish/flutter/`): completo. `ci.yml` autonomo (analisi,
-  test, APK a mano; niente reusable, così funziona in ogni fork), `build.yml` su
-  `flutter-ci` con `runner: github` (APK per architettura, universale, IPA non firmato),
-  `release.yml` (versione da `pubspec.yaml`, controlli di `ci.yml`, build di `build.yml`,
-  rifiuto di un APK firmato con una chiave di debug, SHA-256 di tutti i file).
-- **Tauri desktop** (`templates/publish/desktop/`): `build.yml` e `release.yml` su
-  `desktop-ci` con `runner_type: github`; la release va nel pubblico stesso con il token del
-  run (`RELEASES_TOKEN: ${{ github.token }}` e `contents: write`). Manca, in `desktop-ci`:
-  il titolo e le note della release sono ancora cablati su WarpMobile, nella release
-  vanno solo i file con una firma dell'updater (niente `.deb`, `.rpm`, `.dmg`), niente
-  SHA-256, e un `ci.yml` di analisi e test non c'è (è del progetto).
-- **Expo** (`templates/publish/expo/`): solo `build.yml` su EAS, a mano. Nel pubblico
-  `expo-ci` ha solo EAS: la build locale è cablata sul self-hosted, e con EAS l'APK
-  resta sui server di Expo (nel run e su Telegram arriva l'esito, non il file). Per una
-  release come quella di Flutter mancano, in `expo-ci`: una build locale su
-  `ubuntu-latest` (con la firma dai secret `ANDROID_KEYSTORE_*`), oppure lo scaricamento
-  dell'artefatto EAS (`eas build --json` dà l'URL) come artefatto del run; poi un
-  `release.yml` che lo pubblichi.
+Sync, scanner, scelte, secret, checklist per un progetto nuovo e stato per stack: [`docs/pubblicare.md`](docs/pubblicare.md).
 
 ## Convenzioni
 
