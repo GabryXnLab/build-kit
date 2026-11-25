@@ -20,6 +20,10 @@ IFS=: read -ra dirs <<<"$PATH"
 for d in "${dirs[@]}"; do
   [ -n "$d" ] && [ -x "$d/cargo" ] || continue
   [ "$(readlink -f "$d/cargo")" = "$me" ] && continue
+  # Uno script (`#!`) davanti nel PATH è lo shim di un progetto (es. scripts/agent/bin/cargo di Athena, che tiene il suo
+  # lock e poi chiama questo semaforo): richiamarlo da qui lo rientra e aspetta il proprio lock. Deadlock misurato il
+  # 2026-11-25 21:31-22:50 (Athena: shim → gx-cargo → shim, tutti gli slot fermi per 1 h 35 min). Il cargo vero è un binario.
+  [ "$(head -c 2 "$d/cargo" 2>/dev/null)" = '#!' ] && continue
   real=$d/cargo; break
 done
 [ -z "$real" ] && { echo "cargo (gx-cargo): cargo vero non trovato nel PATH" >&2; exit 127; }
