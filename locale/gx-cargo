@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# Semaforo di compilazione della macchina: al più GX_CARGO_SLOTS (predefinito 3) cargo che COMPILANO insieme, per
+# tutti i progetti e gli agenti di questa macchina. installa.sh lo mette come ~/.local/bin/cargo, davanti al cargo
+# di rustup; i runner CI non hanno ~/.local/bin nel PATH e non passano di qui.
+#
+# Perché (2026-11-25, ricetta ottimizza-claude rev. 2026-11-25.1): con tre autopiloti Rust e i loro subagenti il carico
+# arrivava a 46-100 su 16 core con 13 GB di swap; i subagenti di Athena passavano il 72% del tempo ad aspettare cargo e
+# la mediana di `cargo test` è salita da 97 s a oltre 181 s. Ogni progetto aveva il suo lock, nessuno vedeva gli altri.
+#
+#  - build/check/clippy/doc/…: lo slot per tutto il comando.
+#  - test/bench: `--no-run` sotto lo slot, poi l'esecuzione dei test fuori (i test non compilano).
+#  - run: `build` sotto lo slot, poi `cargo run` fuori (trova tutto fresco).
+#  - il resto (metadata, tree, fmt, …) passa diretto.
+# CARGO_BUILD_JOBS = core / slot se né la variabile né -j sono dati. GX_CARGO_SLOTS=0 spegne il semaforo.
+# GX_CARGO_SLOT=1 nell'ambiente = slot già tenuto da un cargo esterno (o compilazione già fatta): si passa diretto.
+# Le attese finiscono in ~/.cache/gx-cargo/coda.tsv (data, secondi, cartella, sottocomando) per misurare il prima/dopo.
+me=$(readlink -f "$0")
+real=
+IFS=: read -ra dirs <<<"$PATH"
+for d in "${dirs[@]}"; do
+  [ -n "$d" ] && [ -x "$d/cargo" ] || continue
+  [ "$(readlink -f "$d/cargo")" = "$me" ] && continue
+  real=$d/cargo; break
+done
+[ -z "$real" ] && { echo "cargo (gx-cargo): cargo vero non trovato nel PATH" >&2; exit 127; }
+
+slots=${GX_CARGO_SLOTS:-3}
+{ [ "$slots" = 0 ] || [ -n "${GX_CARGO_SLOT:-}" ]; } && exec "$real" "$@"
+
+# sottocomando = primo argomento non opzione (salta `+toolchain` e le opzioni globali come -q, -v, --locked)
+sub="" pre=()
+for a in "$@"; do
+  case $a in +*|-*) pre+=("$a") ;; *) sub=$a; break ;; esac
+done
+own=()
+for a in "${@:$(( ${#pre[@]} + 2 ))}"; do
+  [ "$a" = -- ] && break
+  own+=("$a")
+done
+has() { local x; for x in "${@:2}"; do [ "$x" = "$1" ] && return 0; done; return 1; }
+
+case $sub in
+  build|b|check|c|clippy|doc|d|fix|rustc|rustdoc|install|nextest|test|t|bench|run|r) ;;
+  *) exec "$real" "$@" ;;
+esac
+
+if [ -z "${CARGO_BUILD_JOBS:-}" ] && ! has -j "${own[@]}" && ! printf '%s\n' "${own[@]}" | grep -qE '^(-j[0-9]+|--jobs(=.*)?)$'; then
+  n=$(nproc); j=$(( (n + slots - 1) / slots )); [ "$j" -lt 2 ] && j=2
+  export CARGO_BUILD_JOBS=$j
+fi
+
+dir=${XDG_RUNTIME_DIR:-/tmp}/gx-cargo
+mkdir -p "$dir" "$HOME/.cache/gx-cargo"
+max=${GX_CARGO_ATTESA:-1800}
+t0=$(date +%s) detto=
+while :; do
+  for i in $(seq 1 "$slots"); do
+    exec 9>"$dir/slot-$i"
+    flock -n 9 && break 2
+    exec 9>&-
+  done
+  now=$(date +%s)
+  if [ -z "$detto" ] && [ $((now - t0)) -ge 5 ]; then
+    echo "cargo (gx-cargo): in coda per uno dei $slots slot di compilazione della macchina (occupati: $(pgrep -c rustc) rustc). Non è un errore: aspetto." >&2
+    detto=1
+  fi
+  if [ $((now - t0)) -ge "$max" ]; then
+    echo "✗ cargo (gx-cargo): nessuno slot libero da ${max} s. Non è un errore del codice: rilancia più tardi, senza aggirare il semaforo." >&2
+    exit 101
+  fi
+  sleep 2
+done
+waited=$(( $(date +%s) - t0 ))
+[ "$waited" -gt 0 ] && printf '%s\t%s\t%s\t%s\n' "$(date '+%F %T')" "$waited" "$PWD" "$sub" >>"$HOME/.cache/gx-cargo/coda.tsv"
+
+# Il figlio non eredita fd 9: un demone lanciato da una build (server sccache) terrebbe lo slot per sempre.
+pid=
+fwd() { [ -n "$pid" ] && kill -"$1" "$pid" 2>/dev/null; }
+trap 'fwd TERM' TERM; trap 'fwd INT' INT; trap 'fwd HUP' HUP
+compila() { GX_CARGO_SLOT=1 "$real" "$@" 9>&- & pid=$!; wait "$pid"; local rc=$?; [ $rc -gt 128 ] && wait "$pid"; return $rc; }
+
+case $sub in
+  test|t|bench)
+    if has --no-run "${own[@]}" || has --doc "${own[@]}"; then compila "$@"; exit $?; fi
+    compila "${pre[@]}" "$sub" "${own[@]}" --no-run 2> >(grep -vE '^\s*(Executable|Finished) ' >&2)
+    rc=$?; [ "$rc" = 0 ] || exit "$rc"
+    exec 9>&-
+    GX_CARGO_SLOT=1 exec "$real" "$@" ;;
+  run|r)
+    compila "${pre[@]}" build "${own[@]}"; rc=$?; [ "$rc" = 0 ] || exit "$rc"
+    exec 9>&-
+    GX_CARGO_SLOT=1 exec "$real" "$@" ;;
+  *) compila "$@"; exit $? ;;
+esac

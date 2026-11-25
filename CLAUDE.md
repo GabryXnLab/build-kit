@@ -43,7 +43,7 @@ locale/installa.sh --verifica        # stato di sccache, timer e disco delle bui
 | Toolchain Nix comuni: `lib.mkDevShell`, moduli gpui/android/go, azione `nix-env` | `flake.nix`, `nix/`, `nix-env/` | [`docs/nix.md`](docs/nix.md) |
 | Esito su Telegram | `notify/` (copia pubblica di `ci-bot/notify`) | sotto, «Il repo è pubblico» |
 | Più build in un colpo (`gh workflow run`) | `bin/ci-batch` (tabella `TARGETS`) | `README.md` §Per chi lo mantiene |
-| Build Rust e Gradle a mano e degli agenti sulla macchina: sccache con la cache S3 della CI, linker lld, pulizia delle target, sorveglianza di sccache | `locale/` | intestazioni di `installa.sh`, `gx-sccache`, `pulisci-target.py`, `sorveglia-sccache.py` |
+| Build Rust e Gradle a mano e degli agenti sulla macchina: sccache con la cache S3 della CI, linker lld, semaforo di compilazione (`cargo` → `gx-cargo`, al più 3 cargo che compilano insieme), pulizia delle target, sorveglianza di sccache | `locale/` | intestazioni di `installa.sh`, `gx-cargo`, `gx-sccache`, `pulisci-target.py`, `sorveglia-sccache.py` |
 | Pubblicare un progetto: repo privato + specchio pubblico (sync, scanner, secret, checklist) | `public-sync/`, `.github/workflows/public-sync.yml`, `templates/publish/` | [`docs/pubblicare.md`](docs/pubblicare.md) |
 
 ## Architettura delle build
