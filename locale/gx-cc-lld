@@ -6,6 +6,8 @@
 # collaudata con lld. Il percorso di questo file è fisso perché entra nel fingerprint di cargo: cambiarlo
 # ricompila tutte le dipendenze.
 if [ -z "${GITHUB_ACTIONS:-}" ]; then
+  # Slot di link della macchina (gx-link-slot, 2026-11-25): tetto alla memoria dei link contemporanei.
+  [ -r "$HOME/.local/bin/gx-link-slot" ] && . "$HOME/.local/bin/gx-link-slot"
   d="$(rustc --print sysroot 2>/dev/null)/lib/rustlib/$(uname -m)-unknown-linux-gnu/bin/gcc-ld"
   [ -x "$d/ld.lld" ] && exec cc -fuse-ld=lld -B"$d" "$@"
 fi

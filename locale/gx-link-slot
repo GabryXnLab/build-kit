@@ -1,0 +1,22 @@
+# Slot di link della macchina, da includere con `.` nei linker (gx-cc-lld, cc-lld.sh dei progetti): al più
+# GX_LINK_SLOTS (2) link insieme su nexus-core. Il link sfugge al semaforo di gx-cargo e a -j (cargo linka in
+# parallelo tutti i binari di tests/: athena-service 78, ~1 GB l'uno) ed è lui a mandare la macchina in swap
+# (13 GB il 2026-11-25). Il lock (fd 8) passa al cc che segue con exec e si libera quando il link finisce.
+# Oltre 1200 s di attesa si linka senza slot: un link non fallisce mai per il semaforo. GX_LINK_SLOTS=0 lo spegne.
+gx_n=${GX_LINK_SLOTS:-2}
+if [ "$gx_n" != 0 ] && command -v flock >/dev/null 2>&1; then
+  gx_d=${XDG_RUNTIME_DIR:-/tmp}/gx-cargo; mkdir -p "$gx_d"; gx_t0=$(date +%s); gx_ok=
+  while [ -z "$gx_ok" ]; do
+    gx_i=1
+    while [ "$gx_i" -le "$gx_n" ]; do
+      exec 8>"$gx_d/link-$gx_i"
+      if flock -n 8; then gx_ok=1; break; fi
+      exec 8>&-; gx_i=$((gx_i + 1))
+    done
+    [ -n "$gx_ok" ] && break
+    [ $(( $(date +%s) - gx_t0 )) -ge 1200 ] && break
+    sleep 1
+  done
+  gx_w=$(( $(date +%s) - gx_t0 ))
+  [ "$gx_w" -ge 5 ] && printf '%s\t%s\t%s\tlink\n' "$(date '+%F %T')" "$gx_w" "$PWD" >>"$HOME/.cache/gx-cargo/coda.tsv" 2>/dev/null
+fi

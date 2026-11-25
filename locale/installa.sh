@@ -8,6 +8,7 @@
 # Cosa fa:
 #   ~/.local/bin/gx-sccache        → symlink a locale/gx-sccache (rustc-wrapper)
 #   ~/.local/bin/gx-cc-lld         → symlink a locale/gx-cc-lld (linker: lld del toolchain, fuori dalla CI)
+#   ~/.local/bin/gx-link-slot      → symlink a locale/gx-link-slot (al più GX_LINK_SLOTS link insieme, incluso dai linker)
 #   ~/.local/bin/cargo             → symlink a locale/gx-cargo (semaforo di compilazione della macchina: al più
 #                                    GX_CARGO_SLOTS cargo che compilano insieme; attese in ~/.cache/gx-cargo/coda.tsv)
 #   ~/.cargo/config.toml           → build.rustc-wrapper, build.incremental = false e linker dell'host (file generato)
@@ -37,6 +38,7 @@ mkdir -p "$bin" "$units" "$(dirname "$cfg")"
 ln -sfn "$kit/gx-sccache" "$bin/gx-sccache"
 ln -sfn "$kit/gx-cc-lld" "$bin/gx-cc-lld"
 ln -sfn "$kit/gx-cargo" "$bin/cargo"
+ln -sfn "$kit/gx-link-slot" "$bin/gx-link-slot"
 
 if [ -e "$cfg" ] && ! grep -qF "$mark" "$cfg"; then
   echo "$cfg esiste e non è generato da qui: aggiungi a mano [build] rustc-wrapper = \"$bin/gx-sccache\" e incremental = false" >&2
