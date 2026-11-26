@@ -27,7 +27,7 @@ mark="# Generato da build-kit/locale/installa.sh"
 
 if [ "${1:-}" = --verifica ]; then
   ls -l "$bin/gx-sccache" "$bin/cargo"; cat "$cfg"
-  echo "slot di compilazione: ${GX_CARGO_SLOTS:-3}; attese registrate: $(wc -l <"$HOME/.cache/gx-cargo/coda.tsv" 2>/dev/null || echo 0)"
+  echo "slot di compilazione: ${GX_CARGO_SLOTS:-4}; attese registrate: $(wc -l <"$HOME/.cache/gx-cargo/coda.tsv" 2>/dev/null || echo 0)"
   systemctl --user list-timers gx-pulisci-target.timer gx-sorveglia-sccache.timer --no-pager
   "$bin/gx-sccache" --show-stats | grep -E 'Cache location|Compile requests |Cache hits  |Cache misses  '
   df -h /

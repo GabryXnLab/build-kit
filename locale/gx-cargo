@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Semaforo di compilazione della macchina: al più GX_CARGO_SLOTS (predefinito 3) cargo che COMPILANO insieme, per
+# Semaforo di compilazione della macchina: al più GX_CARGO_SLOTS (predefinito 4) cargo che COMPILANO insieme, per
 # tutti i progetti e gli agenti di questa macchina. installa.sh lo mette come ~/.local/bin/cargo, davanti al cargo
 # di rustup; i runner CI non hanno ~/.local/bin nel PATH e non passano di qui.
 #
@@ -28,7 +28,7 @@ for d in "${dirs[@]}"; do
 done
 [ -z "$real" ] && { echo "cargo (gx-cargo): cargo vero non trovato nel PATH" >&2; exit 127; }
 
-slots=${GX_CARGO_SLOTS:-3}
+slots=${GX_CARGO_SLOTS:-4}
 { [ "$slots" = 0 ] || [ -n "${GX_CARGO_SLOT:-}" ]; } && exec "$real" "$@"
 
 # sottocomando = primo argomento non opzione (salta `+toolchain` e le opzioni globali come -q, -v, --locked)
