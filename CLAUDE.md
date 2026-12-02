@@ -36,14 +36,14 @@ locale/installa.sh --verifica        # stato di sccache, timer e disco delle bui
 | Area | File | Vincoli e perché |
 | :--- | :--- | :--- |
 | Worker, cache condivise, `clear_cache` di sola esecuzione, cache remota facoltativa (`remote_cache`) | `setup/` (`gx-remote-cache.gradle` è l'init script della cache remota, `gx-task-stats.gradle` dei conteggi Gradle) | sotto, §Note architetturali |
-| Cache remota di `setup`, archivi di dipendenze (`s3-cache/`), chiavi di sccache fra runner | `setup/`, `s3-cache/` | [`docs/cache-remota.md`](docs/cache-remota.md); bucket: [`docs/cache-contract.md`](docs/cache-contract.md) |
+| Cache remota di `setup`, archivi di dipendenze (`s3-cache/`), chiavi di sccache fra runner. **Spenta dal 2026-12-02: il bucket OCI `build-cache` e le sue credenziali sono rimossi per i costi**; senza credenziali il codice la salta. Non ricrearla né proporre un bucket a pagamento (infra-wiki `Oracle Cloud/COSTI.md`) | `setup/`, `s3-cache/` | [`docs/cache-remota.md`](docs/cache-remota.md); contratto storico: [`docs/cache-contract.md`](docs/cache-contract.md) |
 | Riassunto di cache (`summary`): formato stabile della riga `cache_summary` | `summary/` | [`docs/cache-remota.md`](docs/cache-remota.md#riassunto-di-cache-summary) |
 | Scelta del runner (nexus-core, ohos, Ubicloud), allowlist Ubicloud, sentinella di ohos | `pick-runner/` (`ubicloud-repos.txt`, `tests/` con fixture dell'API) | [`docs/pick-runner.md`](docs/pick-runner.md) |
 | Binari x86-64 sul runner ARM64: Box64, QEMU 10 di riserva | `x86-64/` | [`docs/x86-64.md`](docs/x86-64.md) |
 | Toolchain Nix comuni: `lib.mkDevShell`, moduli gpui/android/go, azione `nix-env` | `flake.nix`, `nix/`, `nix-env/` | [`docs/nix.md`](docs/nix.md) |
 | Esito su Telegram | `notify/` (copia pubblica di `ci-bot/notify`) | sotto, «Il repo è pubblico» |
 | Più build in un colpo (`gh workflow run`) | `bin/ci-batch` (tabella `TARGETS`) | `README.md` §Per chi lo mantiene |
-| Build Rust e Gradle a mano e degli agenti sulla macchina: sccache con la cache S3 della CI, linker lld, semaforo di compilazione (`cargo` → `gx-cargo`, al più 4 cargo che compilano insieme), pulizia delle target, sorveglianza di sccache | `locale/` | intestazioni di `installa.sh`, `gx-cargo`, `gx-sccache`, `pulisci-target.py`, `sorveglia-sccache.py` |
+| Build Rust e Gradle a mano e degli agenti sulla macchina: sccache su disco (lo strato S3 è spento: bucket rimosso), linker lld, semaforo di compilazione (`cargo` → `gx-cargo`, al più 4 cargo che compilano insieme), pulizia delle target, sorveglianza di sccache | `locale/` | intestazioni di `installa.sh`, `gx-cargo`, `gx-sccache`, `pulisci-target.py`, `sorveglia-sccache.py` |
 | Pubblicare un progetto: repo privato + specchio pubblico (sync, scanner, secret, checklist) | `public-sync/`, `.github/workflows/public-sync.yml`, `templates/publish/` | [`docs/pubblicare.md`](docs/pubblicare.md) |
 
 ## Architettura delle build

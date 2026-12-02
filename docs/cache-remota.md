@@ -1,5 +1,10 @@
 # Cache remota, archivi di dipendenze e riassunto di cache
 
+> **Spenta dal 2026-12-02.** Il bucket OCI `build-cache`, l'utente IAM, la PAR Gradle, `~/secrets/oci-build-cache.env`
+> e i secret `BUILD_CACHE_S3` sono rimossi: il bucket era a ~200 GB oltre l'Always Free (infra-wiki
+> `Oracle Cloud/COSTI.md`). Senza credenziali `setup`, `s3-cache` e `gx-sccache` saltano lo strato remoto da soli.
+> Il resto della pagina descrive il meccanismo, che resta nel codice.
+
 Come `setup`, `s3-cache` e `summary` usano il bucket; prefissi, metadati e pulizia del bucket sono in
 [`cache-contract.md`](cache-contract.md).
 
