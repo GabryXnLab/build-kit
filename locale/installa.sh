@@ -15,7 +15,7 @@
 #   ~/ci/tools/bin/sccache         → stessa versione e sha256 di setup/action.yml, se manca
 #   ~/.gradle/init.d/gx-remote-cache.gradle → copia di setup/gx-remote-cache.gradle: le build Gradle a mano e
 #                                    degli agenti usano la build cache del bucket (URL dal file d'ambiente)
-#   timer di utente gx-pulisci-target (ogni 10 minuti) → locale/pulisci-target.py
+#   timer di utente gx-pulisci-target (ogni 5 minuti; sotto 15 GB liberi cancella ciò che si rigenera) → locale/pulisci-target.py
 #   timer di utente gx-sorveglia-sccache (ogni 2 minuti) → locale/sorveglia-sccache.py (riavvia il server
 #                                    4227 se bloccato)
 set -euo pipefail
@@ -84,18 +84,18 @@ Description=Pulizia delle target cargo di build a mano e agenti (build-kit/local
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/python3 $kit/pulisci-target.py --attesa 540 --radice $HOME/repos --radice /tmp --radice $HOME/ci/cache/cargo-target
+ExecStart=/usr/bin/python3 $kit/pulisci-target.py --attesa 240 --forza --radice $HOME/repos --radice /tmp --radice $HOME/ci/cache/cargo-target
 Nice=19
 IOSchedulingClass=idle
 EOF
 cat > "$units/gx-pulisci-target.timer" <<EOF
 $mark
 [Unit]
-Description=Pulizia delle target cargo ogni 10 minuti
+Description=Pulizia delle target cargo ogni 5 minuti
 
 [Timer]
 OnBootSec=5min
-OnUnitActiveSec=10min
+OnUnitActiveSec=5min
 
 [Install]
 WantedBy=timers.target

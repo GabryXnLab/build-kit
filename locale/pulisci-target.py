@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tiene a bada le cartelle target di cargo delle build a mano e degli agenti (timer di utente, installa.sh).
 
-  pulisci-target.py [--dry-run] [--radice DIR …] [--soglia-gb 25] [--critica-gb 10] [--giorni 5]
+  pulisci-target.py [--dry-run] [--radice DIR …] [--soglia-gb 15] [--critica-gb 12] [--giorni 5] [--attesa S] [--forza]
 
 Sempre:            incrementali e eseguibili di test fermi da 2 ore; target intere non usate da --giorni.
 Sotto --soglia-gb: incrementali e test fermi da 15 minuti; profili (debug/, release/, <triple>/<profilo>/)
@@ -13,7 +13,11 @@ Perché si può essere aggressivi: con gx-sccache (catena disco + S3) ricompilar
 lock di cargo (.cargo-lock, .cargo-build-lock, .cargo-artifact-lock) e lock di progetto in cima alla target
 (es. .athena-cargo.lock) presi in esclusiva e tenuti per tutta la cancellazione, nessun processo con
 eseguibile o cwd dentro la target, nessun cargo vivo nello stesso repo (cargo test esegue i binari dopo
-aver lasciato il lock) o con CARGO_TARGET_DIR uguale. Il timer di installa.sh passa anche ~/ci/cache/cargo-target:
+aver lasciato il lock) o con CARGO_TARGET_DIR uguale. «Stesso repo» vale per cartella: un cargo conta per la target
+della sua cartella di lavoro (o per la sua CARGO_TARGET_DIR), non per tutte le target del repo né per quella della CI.
+Con --forza, se dopo --attesa il disco è ancora sotto --critica-gb, un ultimo giro ignora solo il «cargo vivo»
+(restano lock, eseguibili in corso e lock di progetto): un cargo test di quella target può fallire, un disco al 100 %
+fa fallire tutto. Il timer di installa.sh passa anche ~/ci/cache/cargo-target:
 un job CI esporta la sua CARGO_TARGET_DIR (quindi è protetto mentre gira) e ricompila le dipendenze da sccache
 S3 come gli agenti; prima ne era fuori e cresceva senza tetto (8,6 GB il 2026-10-28).
 """
@@ -23,11 +27,13 @@ HOME = os.path.expanduser("~")
 ap = argparse.ArgumentParser()
 ap.add_argument("--dry-run", action="store_true")
 ap.add_argument("--radice", action="append", help="default: ~/repos e /tmp")
-ap.add_argument("--soglia-gb", type=float, default=25)
-ap.add_argument("--critica-gb", type=float, default=10)
+ap.add_argument("--soglia-gb", type=float, default=15)
+ap.add_argument("--critica-gb", type=float, default=12)
 ap.add_argument("--giorni", type=float, default=5)
 ap.add_argument("--attesa", type=float, default=0,
                 help="secondi: sotto la soglia critica riprova le target occupate fino a questo tempo")
+ap.add_argument("--forza", action="store_true",
+                help="finita l'attesa e ancora sotto la soglia critica, un ultimo giro ignora il cargo vivo")
 a = ap.parse_args()
 roots = [os.path.realpath(r) for r in (a.radice or [os.path.join(HOME, "repos"), "/tmp"])]
 dev_root = os.stat("/").st_dev
@@ -73,14 +79,6 @@ def find_targets():
                 continue
             subs[:] = [s for s in subs if s not in SKIP and depth < 7 and not os.path.islink(os.path.join(d, s))]
     return sorted(out)
-
-
-def repo_of(path):
-    """Primo livello sotto la radice che lo contiene: il repo, anche per le worktree in .claude/worktrees."""
-    for root in roots:
-        if path.startswith(root + os.sep):
-            return os.path.join(root, path[len(root) + 1:].split(os.sep)[0])
-    return path
 
 
 def profile_dirs(t):
@@ -149,17 +147,17 @@ def processes():
     return res
 
 
-def busy(t, procs):
+def busy(t, procs, force=False):
     pre = t + os.sep
-    rep = repo_of(t) + os.sep
+    ws = os.path.dirname(t) + os.sep  # radice del workspace: cargo costruisce lì la sua target predefinita
     # Un lock di progetto (athena: ogni cargo degli agenti, test compresi, gira sotto flock) basta da solo:
     # con quattro agenti un cargo vivo nel repo c'è quasi sempre e la target non si pulirebbe mai.
     project_lock = any(n.startswith(".") and n.endswith(".lock") for n in os.listdir(t))
     for exe, cwd, cargo, ctd in procs:
         if exe.startswith(pre) or (cwd + os.sep).startswith(pre):
             return f"processo in esecuzione dentro ({exe})"
-        if cargo and not project_lock and ((cwd + os.sep).startswith(rep) or ctd == t):
-            return "cargo vivo nello stesso repo"
+        if cargo and not project_lock and not force and (ctd == t or (ctd is None and (cwd + os.sep).startswith(ws))):
+            return "cargo vivo su questa target"
     return None
 
 
@@ -237,7 +235,12 @@ def main():
     deadline = time.time() + a.attesa
     while True:
         skipped = one_pass(targets)
-        if not skipped or eff_free() >= a.critica_gb or time.time() >= deadline:
+        if not skipped or eff_free() >= a.critica_gb:
+            break
+        if time.time() >= deadline:
+            if a.forza:
+                print(f"disco critico ({free_gb():.1f} GB) dopo l'attesa: ultimo giro senza il controllo del cargo vivo")
+                skipped = one_pass(targets, force=True)
             break
         time.sleep(15)
     tot = sum(freed.values()) / 2**30
@@ -249,14 +252,14 @@ def main():
         print("  saltata:", s)
 
 
-def one_pass(targets):
+def one_pass(targets, force=False):
     global now
     now = time.time()
     procs = processes()
     skipped = []
 
     def guarded(t, fn):
-        why = busy(t, procs)
+        why = busy(t, procs, force)
         if why:
             skipped.append(f"{t}: {why}")
             return False
