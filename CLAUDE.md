@@ -10,7 +10,7 @@ workflow di build: la sezione «Come si scrive una build» è il modello da segu
 Contiene anche il **sistema di pubblicazione** comune (repo privato → specchio pubblico, sezione
 «Pubblicare un progetto») e il kit delle build Rust a mano e degli agenti sulla macchina (`locale/`).
 
-`README.md` ha l'uso (input e output delle azioni); questo file i vincoli e il perché, i documenti
+`README.md` (inglese, per chi arriva da fuori) e `README.it.md` (italiano, riferimento completo: input e output delle azioni) hanno l'uso; questo file i vincoli e il perché, i documenti
 in `docs/` il dettaglio di ogni area. Il repo è **pubblico**: ciò che si scrive qui lo legge chiunque, quindi niente IP, domini, email, percorsi della home né nomi di persona (controllo nei Comandi; i nomi `nexus-core` e `ohos` restano solo come etichette dei runner, che le azioni devono conoscere).
 
 ## Stack
@@ -43,7 +43,7 @@ locale/installa.sh --verifica        # stato di sccache, timer e disco delle bui
 | Binari x86-64 sul runner ARM64: Box64, QEMU 10 di riserva | `x86-64/` | [`docs/x86-64.md`](docs/x86-64.md) |
 | Toolchain Nix comuni: `lib.mkDevShell`, moduli gpui/android/go, azione `nix-env` | `flake.nix`, `nix/`, `nix-env/` | [`docs/nix.md`](docs/nix.md) |
 | Esito su Telegram | `notify/` (copia pubblica di `ci-bot/notify`) | sotto, «Il repo è pubblico» |
-| Più build in un colpo (`gh workflow run`) | `bin/ci-batch` (tabella `TARGETS`) | `README.md` §Per chi lo mantiene |
+| Più build in un colpo (`gh workflow run`) | `bin/ci-batch` (tabella `TARGETS`) | `README.it.md` §Per chi lo mantiene |
 | Build Rust e Gradle a mano e degli agenti sulla macchina: sccache su disco (lo strato S3 è spento: bucket rimosso), linker lld, semaforo di compilazione (`cargo` → `gx-cargo`, al più 4 cargo che compilano insieme), pulizia delle target, sorveglianza di sccache | `locale/` | intestazioni di `installa.sh`, `gx-cargo`, `gx-sccache`, `pulisci-target.py`, `sorveglia-sccache.py` |
 | Pubblicare un progetto: repo privato + specchio pubblico (sync, scanner, secret, checklist) | `public-sync/`, `.github/workflows/public-sync.yml`, `templates/publish/` | [`docs/pubblicare.md`](docs/pubblicare.md) |
 
