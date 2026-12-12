@@ -1,4 +1,4 @@
-# build-kit: run x86-64 binaries on a self-hosted ARM64 GitHub Actions runner, 7x faster than QEMU
+# build-kit: `gen_snapshot` 46 s against 316 s under QEMU on the same ARM64 runner (6.9x), identical output
 
 *Italiano: [README.it.md](README.it.md)*
 
@@ -8,6 +8,11 @@ React Native's `hermesc`) on an ARM64 runner through [Box64](https://github.com/
 
 It exists because Flutter and React Native ship some build tools as x86-64 only, and the runner
 we had free was ARM64. Under QEMU those tools were the slowest step of the build.
+
+The number: Flutter `gen_snapshot` (AOT, Android release), Box64 v0.4.4 against QEMU 10 user-mode, same 4-CPU ARM64
+runner, two `app.dill` outputs compared with `cmp`. It is **declared in [`docs/x86-64.md`](docs/x86-64.md) (CI runs, not
+re-verified; the inputs are private)**. The command that reproduces the comparison on your own tool is under
+"Reproduce it on your own tool" below: `time "$emu" ./tool ...` against `time "$qemu" ./tool ...`, then `cmp`.
 
 Method note: built by directing AI coding agents; every claim below is backed by a test or a
 measurement in this repo, or is marked as not re-verified.
