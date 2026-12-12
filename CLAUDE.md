@@ -28,7 +28,7 @@ bash -n bin/ci-batch && bin/ci-batch --list
 bash -n notify/notify.sh && shellcheck notify/notify.sh
 python3 -m py_compile public-sync/sync.py && python3 -B -m unittest public-sync/test_sync.py
 actionlint .github/workflows/*.yml   # i template: copiati in un repo finto, placeholder sostituiti
-! git grep -nE '(^|[^0-9.])(10\.[0-9]+|192\.168|100\.64)\.[0-9]+\.[0-9]+|metisnet|hAP-casa|[A-Za-z0-9._-]+@(gmail|outlook|hotmail|icloud)\.|/home/ubuntu' -- . ':!setup/action.yml' ':!docs/cache-remota.md' ':!CLAUDE.md'   # dati personali: nessun risultato
+scripts/guardia-pubblico.sh       # dati personali nei file tracciati: nessun risultato, esce 0 (repo pubblico)
 locale/installa.sh --verifica        # stato di sccache, timer e disco delle build a mano, senza cambiare nulla
 ```
 
