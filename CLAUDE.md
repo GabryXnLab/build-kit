@@ -11,7 +11,7 @@ Contiene anche il **sistema di pubblicazione** comune (repo privato → specchio
 «Pubblicare un progetto») e il kit delle build Rust a mano e degli agenti sulla macchina (`locale/`).
 
 `README.md` ha l'uso (input e output delle azioni); questo file i vincoli e il perché, i documenti
-in `docs/` il dettaglio di ogni area. Il repo è **pubblico**: ciò che si scrive qui lo legge chiunque.
+in `docs/` il dettaglio di ogni area. Il repo è **pubblico**: ciò che si scrive qui lo legge chiunque, quindi niente IP, domini, email, percorsi della home né nomi di persona (controllo nei Comandi; i nomi `nexus-core` e `ohos` restano solo come etichette dei runner, che le azioni devono conoscere).
 
 ## Stack
 
@@ -28,6 +28,7 @@ bash -n bin/ci-batch && bin/ci-batch --list
 bash -n notify/notify.sh && shellcheck notify/notify.sh
 python3 -m py_compile public-sync/sync.py && python3 -B -m unittest public-sync/test_sync.py
 actionlint .github/workflows/*.yml   # i template: copiati in un repo finto, placeholder sostituiti
+! git grep -nE '(^|[^0-9.])(10\.[0-9]+|192\.168|100\.64)\.[0-9]+\.[0-9]+|metisnet|hAP-casa|[A-Za-z0-9._-]+@(gmail|outlook|hotmail|icloud)\.|/home/ubuntu' -- . ':!setup/action.yml' ':!docs/cache-remota.md'   # dati personali: nessun risultato
 locale/installa.sh --verifica        # stato di sccache, timer e disco delle build a mano, senza cambiare nulla
 ```
 
