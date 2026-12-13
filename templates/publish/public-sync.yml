@@ -6,9 +6,12 @@ name: Sync pubblico
 # CLAUDE.md, «Pubblicare un progetto».
 run-name: Sync pubblico${{ inputs.dry_run == true && ' · prova a secco' || '' }}
 
+# Una volta al giorno, non a ogni push: un repo con autopiloti fa decine di commit al giorno,
+# e ognuno sarebbe un commit nel pubblico e un minuto di runner. Il sync porta comunque
+# tutto ciò che è arrivato da ieri. Per un repo con pochi commit si può usare `push`.
 on:
-  push:
-    branches: [main]
+  schedule:
+    - cron: '<MINUTO> 4 * * *'
   workflow_dispatch:
     inputs:
       dry_run:
@@ -18,7 +21,8 @@ on:
         type: boolean
 
 # issues: la issue in questo repo quando il pubblico ha contributi da riportare. Il
-# repo pubblico si tocca solo col PAT di PUBLIC_SYNC_TOKEN, mai col GITHUB_TOKEN.
+# repo pubblico si tocca solo col token della GitHub App del sync (o col PAT di
+# PUBLIC_SYNC_TOKEN), mai col GITHUB_TOKEN.
 permissions:
   contents: read
   issues: write
@@ -40,9 +44,13 @@ jobs:
       # Con i modelli personali nel secret PUBLIC_SYNC_PATTERNS: se il secret sparisce, il
       # sync si ferma invece di pubblicare senza quei controlli.
       require_extra_patterns: true
+      # La PR di sync si unisce da sola: lo specchio resta allineato senza nessuno che approvi.
+      auto_merge: true
       dry_run: ${{ inputs.dry_run == true }}
       telegram_topic_id: '6'
     secrets:
+      PUBLIC_SYNC_APP_CLIENT_ID: ${{ secrets.PUBLIC_SYNC_APP_CLIENT_ID }}
+      PUBLIC_SYNC_APP_KEY: ${{ secrets.PUBLIC_SYNC_APP_KEY }}
       PUBLIC_SYNC_TOKEN: ${{ secrets.PUBLIC_SYNC_TOKEN }}
       PUBLIC_SYNC_PATTERNS: ${{ secrets.PUBLIC_SYNC_PATTERNS }}
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}

@@ -8,6 +8,7 @@ pubblico in `--public-ref`; i branch di sync già aperti, se ci sono, sotto
 
   sync.py plan [--head REF] [--public-ref REF] [--out-dir DIR] [--baseline SHA] ...
   sync.py scan TREEISH        lo scanner da solo, per esempio sull'albero pubblico
+  sync.py first [--head REF] --message M   commit iniziale del pubblico, senza genitori
 
 La configurazione del progetto sta in `--config-dir` (default `.github/public-sync`):
 `exclude` (obbligatorio), `patterns` e `allow`. Ai modelli del progetto si sommano
@@ -491,6 +492,24 @@ def scan(args):
     return 0
 
 
+def first(args):
+    """Il commit iniziale del pubblico: albero filtrato di --head, scansionato, senza storia.
+
+    Stampa lo SHA del commit (da spingere come main del pubblico vuoto); la baseline del
+    wrapper è --head risolto."""
+    entries = public_part(ls_tree(args.head), load_excludes())
+    findings = scan_tree(entries, [(MESSAGE_LABEL, args.message)])
+    if findings:
+        print(findings_table(findings), file=sys.stderr)
+        return 1
+    env = {
+        "GIT_AUTHOR_NAME": args.author_name, "GIT_AUTHOR_EMAIL": args.author_email,
+        "GIT_COMMITTER_NAME": args.author_name, "GIT_COMMITTER_EMAIL": args.author_email,
+    }
+    print(git("commit-tree", write_tree(entries), "-m", args.message, env=env).strip())
+    return 0
+
+
 def main(argv=None):
     global CONFIG_DIR, EXTRA_PATTERNS, SYNC_TRAILER, ACCEPT_TRAILER
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -517,12 +536,19 @@ def main(argv=None):
     p.add_argument("--dry-run", action="store_true", help="solo per il titolo del riepilogo")
     s = sub.add_parser("scan", parents=[common])
     s.add_argument("treeish")
+    f = sub.add_parser("first", parents=[common])
+    f.add_argument("--head", default="HEAD")
+    f.add_argument("--message", required=True)
+    f.add_argument("--author-name", default="github-actions[bot]")
+    f.add_argument("--author-email", default="41898282+github-actions[bot]@users.noreply.github.com")
     args = parser.parse_args(argv)
     CONFIG_DIR = Path(args.config_dir)
     EXTRA_PATTERNS = args.extra_patterns
     if args.command == "plan":
         SYNC_TRAILER, ACCEPT_TRAILER = args.sync_trailer, args.accept_trailer
         return plan(args)
+    if args.command == "first":
+        return first(args)
     return scan(args)
 
 

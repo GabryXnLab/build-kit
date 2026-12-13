@@ -206,7 +206,8 @@ jobs:
       require_extra_patterns: true
       dry_run: ${{ inputs.dry_run == true }}
     secrets:
-      PUBLIC_SYNC_TOKEN: ${{ secrets.PUBLIC_SYNC_TOKEN }}        # PAT sul solo pubblico
+      PUBLIC_SYNC_APP_CLIENT_ID: ${{ secrets.PUBLIC_SYNC_APP_CLIENT_ID }}  # GitHub App del sync
+      PUBLIC_SYNC_APP_KEY: ${{ secrets.PUBLIC_SYNC_APP_KEY }}
       PUBLIC_SYNC_PATTERNS: ${{ secrets.PUBLIC_SYNC_PATTERNS }}  # modelli personali
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
@@ -229,6 +230,7 @@ La configurazione del progetto sta in `.github/public-sync/`: `exclude` (obbliga
 | `author_name` | `github-actions[bot]` | autore e committer del commit di sync |
 | `author_email` | l'indirizzo noreply di `github-actions[bot]` | |
 | `require_extra_patterns` | `false` | fallisce se `PUBLIC_SYNC_PATTERNS` è vuoto, invece di pubblicare senza quei controlli |
+| `auto_merge` | `false` | unisce subito la PR di sync (squash) e ne cancella il branch: lo specchio si aggiorna senza nessuno che approvi |
 | `dry_run` | `false` | calcola commit, scanner e contributi del pubblico e li mostra nel riepilogo, senza push, PR né issue |
 | `runs_on` | `["self-hosted", "nexus-core"]` | etichette del runner, come JSON (il default è il runner self-hosted dell'org) |
 | `telegram_topic_id` | `'6'` | topic della notifica; vuoto = nessuna notifica |
@@ -236,6 +238,7 @@ La configurazione del progetto sta in `.github/public-sync/`: `exclude` (obbliga
 | Secret | |
 | :--- | :--- |
 | `PUBLIC_SYNC_TOKEN` | PAT fine-grained sul solo repo pubblico: Contents, Pull requests e Workflows in lettura e scrittura (senza Workflows GitHub rifiuta ogni sync che tocca `.github/workflows/`) |
+| `PUBLIC_SYNC_APP_CLIENT_ID`, `PUBLIC_SYNC_APP_KEY` | GitHub App del sync (Contents, Pull requests, Workflows in scrittura), installata sullo specchio: ha la precedenza sul PAT e non scade |
 | `PUBLIC_SYNC_PATTERNS` | modelli dello scanner in più, nel formato di `patterns` |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | facoltativi, per la notifica |
 

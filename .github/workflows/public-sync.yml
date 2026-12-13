@@ -52,6 +52,13 @@ on:
           personali, che senza il secret mancherebbero in silenzio.
         type: boolean
         default: false
+      auto_merge:
+        description: >-
+          Unisce subito la PR di sync (squash, il trailer resta nel messaggio) e ne cancella il
+          branch: lo specchio si aggiorna da solo, senza nessuno che approvi. Lo scanner ha già
+          bloccato le fughe; un merge rifiutato (protezione del branch) fa fallire il job e avvisa.
+        type: boolean
+        default: false
       dry_run:
         description: 'Calcola commit, scanner e contributi del pubblico e li mostra nel riepilogo, senza push, PR né issue.'
         type: boolean
@@ -69,7 +76,13 @@ on:
         default: '6'
     secrets:
       PUBLIC_SYNC_TOKEN:
-        description: 'PAT fine-grained sul solo repo pubblico: Contents, Pull requests e Workflows in scrittura.'
+        description: 'PAT fine-grained sul solo repo pubblico: Contents, Pull requests e Workflows in scrittura. Ripiego se manca la GitHub App.'
+        required: false
+      PUBLIC_SYNC_APP_CLIENT_ID:
+        description: 'Client ID della GitHub App del sync (Contents, Pull requests e Workflows in scrittura), installata sullo specchio. Ha la precedenza sul PAT e non scade.'
+        required: false
+      PUBLIC_SYNC_APP_KEY:
+        description: 'Chiave privata (PEM) della stessa GitHub App.'
         required: false
       PUBLIC_SYNC_PATTERNS:
         description: 'Modelli dello scanner in più, nel formato di patterns: quelli personali, che non stanno in nessun repo.'
@@ -181,12 +194,37 @@ jobs:
             gh issue create --title "$title" --body-file "$BODY"
           fi
 
+      # I secret non si leggono negli `if`: questo step dice se c'è la App, e di chi è lo specchio.
+      - name: Credenziali del pubblico
+        id: auth
+        if: ${{ contains(fromJSON('["ready", "noop"]'), steps.plan.outputs.result) && inputs.dry_run != true }}
+        env:
+          APP_ID: ${{ secrets.PUBLIC_SYNC_APP_CLIENT_ID }}
+          PUBLIC_REPO: ${{ inputs.public_repo }}
+        run: |
+          {
+            echo "app=$([ -n "$APP_ID" ] && echo true || echo false)"
+            echo "owner=${PUBLIC_REPO%%/*}"
+            echo "name=${PUBLIC_REPO#*/}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Token della GitHub App
+        id: app
+        if: ${{ steps.auth.outputs.app == 'true' }}
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.PUBLIC_SYNC_APP_CLIENT_ID }}
+          private-key: ${{ secrets.PUBLIC_SYNC_APP_KEY }}
+          owner: ${{ steps.auth.outputs.owner }}
+          repositories: ${{ steps.auth.outputs.name }}
+
       - name: Push e PR sul pubblico
         id: publish
         if: ${{ contains(fromJSON('["ready", "noop"]'), steps.plan.outputs.result) && inputs.dry_run != true }}
         env:
           GIT_CONFIG_GLOBAL: /dev/null
-          GH_TOKEN: ${{ secrets.PUBLIC_SYNC_TOKEN }}
+          GH_TOKEN: ${{ steps.app.outputs.token || secrets.PUBLIC_SYNC_TOKEN }}
+          AUTO_MERGE: ${{ inputs.auto_merge }}
           # Solo il token qui sopra: niente ripiego sull'accesso di `gh` della macchina.
           GH_CONFIG_DIR: ${{ runner.temp }}/gh
           PUBLIC_REPO: ${{ inputs.public_repo }}
@@ -198,7 +236,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "$GH_TOKEN" ]; then
-            echo "::error::Manca il secret PUBLIC_SYNC_TOKEN (PAT con accesso al repo pubblico)."
+            echo "::error::Mancano sia la GitHub App (PUBLIC_SYNC_APP_CLIENT_ID, PUBLIC_SYNC_APP_KEY) sia PUBLIC_SYNC_TOKEN."
             exit 1
           fi
           # Le PR di sync aperte, solo quelle con il branch nel pubblico stesso (non da fork).
@@ -233,6 +271,15 @@ jobs:
             gh pr close -R "$PUBLIC_REPO" "$number" --delete-branch --comment "$note"
             echo "Chiusa la PR #$number ($branch)." >> "$GITHUB_STEP_SUMMARY"
           done <<< "$open"
+
+          # Squash con titolo e descrizione della PR: il trailer, ultima riga della descrizione,
+          # diventa l'ultima riga del commit su main, da cui riparte il sync seguente.
+          if [ -n "$keep" ] && [ "$AUTO_MERGE" = true ]; then
+            gh pr merge -R "$PUBLIC_REPO" "$url" --squash \
+              --subject "$(cat "$OUT/pr-title.txt")" --body-file "$OUT/pr-body.md"
+            gh api -X DELETE "repos/$PUBLIC_REPO/git/refs/heads/$SYNC_BRANCH" --silent || true
+            echo "Unita: $url" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Notifica su Telegram
         if: ${{ always() && inputs.dry_run != true && (failure() || steps.publish.outputs.pr_url != '') }}

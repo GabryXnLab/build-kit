@@ -132,7 +132,7 @@ bash -n bin/ci-batch && bash -n notify/notify.sh && shellcheck notify/notify.sh
 Run on the owner's ARM64 host (aarch64, 4 CPU), 2026-12-12:
 
 - Clone of the repo into a temporary folder, then the checks in "Checks" above: YAML of all actions parses,
-  `pick-runner` 38 tests OK, `public-sync` 8 tests OK, `s3-cache` tests OK, `bash -n` and `shellcheck` clean.
+  `pick-runner` 38 tests OK, `public-sync` 10 tests OK, `s3-cache` tests OK, `bash -n` and `shellcheck` clean.
 - The Box64 launcher produced by `x86-64` ran `hermesc` and gave output identical to QEMU 10 (see "Reproduce it").
 - Bootstrap from an empty `$HOME` (the step of `x86-64/action.yml` run as a plain script, with the action's
   default inputs): succeeded: Box64 v0.4.4 compiled and QEMU 10 downloaded and SHA-256 checked, both under that empty home,

@@ -70,7 +70,7 @@ repo privato                                              specchio pubblico
   lo manderebbe su GitHub (minuti privati); dal 2026-10-21 nessun self-hosted ne ha l'etichetta. Il job
   non installa niente e gira con `GIT_CONFIG_GLOBAL=/dev/null` e `GH_CONFIG_DIR` nel temp:
   la config globale della macchina passerebbe a git le credenziali di `gh`, che non devono
-  entrare nel push. Il pubblico si tocca solo con `PUBLIC_SYNC_TOKEN`, mai col
+  entrare nel push. Il pubblico si tocca solo col token della App (o `PUBLIC_SYNC_TOKEN`), mai col
   `GITHUB_TOKEN`, che serve solo per la issue nel privato.
 - **Nel pubblico build e release girano sui runner di GitHub.** Il runner group «Default»
   dell'org non serve i repo pubblici, quindi il self-hosted lì non c'è (un wrapper
@@ -87,38 +87,47 @@ repo privato                                              specchio pubblico
 
 | Secret | Dove | Cosa |
 | :--- | :--- | :--- |
-| `PUBLIC_SYNC_TOKEN` | privato | PAT fine-grained, owner l'org, «Only select repositories» = il solo pubblico; Contents, Pull requests e Workflows in lettura e scrittura (senza Workflows GitHub rifiuta ogni sync che tocca `.github/workflows/`). Scade: il sync fallito arriva su Telegram, si rigenera e si rimette con `gh secret set PUBLIC_SYNC_TOKEN -R <owner>/<privato>`. |
+| `PUBLIC_SYNC_APP_CLIENT_ID`, `PUBLIC_SYNC_APP_KEY` | privato | la GitHub App del sync (sotto, Checklist): non scadono; li mette `bootstrap.sh`. |
+| `PUBLIC_SYNC_TOKEN` | privato | ripiego se la App manca: PAT fine-grained, owner l'org, «Only select repositories» = il solo pubblico; Contents, Pull requests e Workflows in lettura e scrittura (senza Workflows GitHub rifiuta ogni sync che tocca `.github/workflows/`). Scade: il sync fallito arriva su Telegram, si rigenera e si rimette con `gh secret set PUBLIC_SYNC_TOKEN -R <owner>/<privato>`. |
 | `PUBLIC_SYNC_PATTERNS` | privato | i modelli personali, vedi sopra. |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | privato e, se si vogliono gli esiti, pubblico | senza, la notifica non parte e il run non avvisa (è il caso di ogni fork). |
 | secret di build (`ANDROID_KEYSTORE*`, `GOOGLE_SERVICES_JSON`, `SENTRY_DSN`, `TAURI_SIGNING_*`, `EXPO_TOKEN`) | pubblico | quelli dei template dello stack; la chiave di release è sempre la stessa, o chi ha l'app non la aggiorna più. |
 
 ## Checklist per un progetto nuovo
 
-1. **Privato pronto**: `CLAUDE.md`, niente segreti nei file tracciati. Copiare
-   `templates/publish/public-sync/{exclude,patterns,allow}` in `.github/public-sync/` e
-   riempire `exclude` (il sync stesso, note locali, configurazioni di chi compila, workflow
-   solo del manutentore) e `patterns` (i modelli propri del progetto).
-2. **Prova dello scanner** in locale, sull'albero di `main`:
-   `python3 <build-kit>/public-sync/sync.py scan HEAD --extra-patterns <file dei modelli personali>`.
-   Ogni occorrenza si toglie, si esclude, o diventa un'eccezione motivata in `allow`.
-3. **Crea il pubblico e il commit iniziale** con l'albero filtrato, senza storia: in un
-   clone del privato, `git read-tree HEAD`, `git rm --cached -r -q` dei percorsi esclusi,
-   `git commit-tree $(git write-tree) -m "<Nome>"` e push di quel commit come `main` del
-   pubblico nuovo (vuoto). Lo SHA del commit **privato** di partenza è la `baseline`.
-4. **Secret**: `PUBLIC_SYNC_TOKEN` e `PUBLIC_SYNC_PATTERNS` nel privato (vedi sopra),
-   quelli di build nel pubblico.
-5. **Wrapper**: `templates/publish/public-sync.yml` in `.github/workflows/` del privato,
-   con `app_name`, `public_repo` e `baseline`.
-6. **Build e release dello specchio**: i template dello stack in `.github/workflows/`
-   del privato (arrivano al pubblico col sync), placeholder `<…>` sostituiti.
-7. **Prova a secco**: `gh workflow run public-sync.yml -R <owner>/<privato> -f dry_run=true`,
-   poi il riepilogo del run: file che cambiano, commit, scanner.
-8. **Prima PR**: un push su `main` (o il run senza `dry_run`); si controlla la PR nel
-   pubblico, si unisce, e da lì il trailer sostituisce la baseline. `build.yml` parte sul
-   merge: si verificano gli artefatti (firma con `apksigner verify --print-certs`, per
-   esempio).
-9. **Release**: si alza la versione nel privato, il sync la porta, e dal pubblico si
-   lancia `release.yml` a mano su `main`.
+Una volta per l'organizzazione: la **GitHub App del sync**, al posto dei PAT che scadono
+(un PAT fine-grained dura al più un anno, e va ritoccato a ogni specchio nuovo).
+`public-sync/bootstrap.sh app-page <org> pagina.html` scrive la pagina col manifesto
+(Contents, Pull requests, Workflows in scrittura, nessun webhook); chi amministra l'org la
+apre e preme «Create»; il `?code=…` dell'indirizzo d'arrivo, entro un'ora, va a
+`bootstrap.sh app-key <codice>`, che scarica via API client ID e chiave in
+`$PUBLIC_SYNC_APP_DIR`. Poi si installa la App su **tutti i repo** dell'org: copre anche gli
+specchi futuri, e ogni run chiede un token ristretto al solo specchio.
+
+Per ogni progetto, dopo aver riempito `.github/public-sync/{exclude,patterns,allow}` (il
+primo lancio li copia dai template se mancano) e committato:
+
+```bash
+PUBLIC_SYNC_PATTERNS_FILE=<modelli personali> PUBLIC_SYNC_APP_DIR=<cartella della App> \
+  public-sync/bootstrap.sh init <clone del privato> <owner>/<pubblico> --description "<…>"
+```
+
+Fa, nell'ordine, ciò che prima erano otto passi a mano: scanner sull'albero filtrato
+(`sync.py first`: commit senza genitori, autore il bot), creazione del pubblico e push di
+quel commit come `main`, secret scanning e push protection, i tre secret del sync nel
+privato (avvisa se mancano quelli di Telegram), il wrapper con baseline = `HEAD` e orario
+derivato dal nome, commit e push del wrapper, un primo run che deve uscire `noop` (prova
+anche il token della App). Da lì il sync gira **ogni giorno alle 04:xx UTC** e unisce da
+solo la PR (`auto_merge: true`): nessun agente e nessuna approvazione. Un fallimento
+(fuga trovata, contributo del pubblico da riportare, App non installata) arriva su
+Telegram, e il pubblico resta com'era.
+
+Quando cambiano i modelli personali o la chiave della App:
+`bootstrap.sh secrets --all <owner>` li rimette in tutti i privati che hanno il wrapper.
+
+Restano a mano: build e release dello specchio (template dello stack in
+`.github/workflows/` del privato, arrivano col sync) e la release (versione alzata nel
+privato, `release.yml` lanciato dal pubblico).
 
 Da ricordare: i commit fatti col `GITHUB_TOKEN` (per esempio un aggiornamento delle
 dipendenze che committa da solo) non fanno partire workflow, quindi nemmeno il sync: va

@@ -29,7 +29,7 @@ EXCLUDE = ".github/public-sync/\n.github/workflows/public-sync.yml\nNOTES.local.
 PATTERNS = "content project-host (?i)casa-mia\\.lan\n"
 
 
-class SyncTest(unittest.TestCase):
+class RepoCase(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.repo = Path(self._tmp.name) / "private"
@@ -68,6 +68,8 @@ class SyncTest(unittest.TestCase):
         self.git("commit", "-q", "-m", subject)
         return self.git("rev-parse", "HEAD")
 
+
+class SyncTest(RepoCase):
     def sync(self, *args, extra=None):
         cmd = [sys.executable, "-B", str(SYNC), "plan", "--out-dir", str(self.out),
                "--github-output", str(self.out / "outputs"), "--baseline", self.baseline, *args]
@@ -184,3 +186,29 @@ class SyncTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FirstTest(RepoCase):
+    def first(self, message="App"):
+        return subprocess.run(
+            [sys.executable, "-B", str(SYNC), "first", "--message", message],
+            cwd=self.repo, env=ENV, capture_output=True, text=True,
+        )
+
+    def test_first_has_no_parent_and_filtered_tree(self):
+        proc = self.first()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        sha = proc.stdout.strip()
+        self.assertEqual(self.git("rev-list", "--parents", "-n1", sha), sha)
+        self.assertEqual(self.git("ls-tree", "-r", "--name-only", sha), "README.md")
+        self.assertIn("github-actions[bot]", self.git("log", "-1", "--format=%an %cn", sha))
+        # Stesso albero del pubblico costruito a mano in setUp: il primo sync è noop.
+        self.assertEqual(self.git("rev-parse", sha + "^{tree}"), self.git("rev-parse", "refs/public/main^{tree}"))
+
+    def test_first_blocks_leaks(self):
+        self.write("README.md", "server casa-mia.lan\n")
+        self.commit("fuga")
+        proc = self.first()
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("project-host", proc.stderr)
+        self.assertNotIn("casa-mia", proc.stderr + proc.stdout)
