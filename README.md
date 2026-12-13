@@ -15,7 +15,7 @@ re-verified; the inputs are private)**. The command that reproduces the comparis
 "Reproduce it on your own tool" below: `time "$emu" ./tool ...` against `time "$qemu" ./tool ...`, then `cmp`.
 
 Method note: built by directing AI coding agents; every claim below is backed by a test or a
-measurement in this repo, or is marked as not re-verified.
+measurement in this repo, or is marked as not re-verified. The method and its tools: [turncost](https://github.com/GabryXnLab/turncost).
 
 ## Measured result
 
