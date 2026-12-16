@@ -1,5 +1,5 @@
 {
-  description = "build-kit: toolchain di build comuni (Rust, GPUI, Android, Go) per i progetti dell'organizzazione";
+  description = "build-kit: toolchain di build comuni (Rust, GPUI, Android, Go, Node, Python) per i progetti dell'organizzazione";
 
   # Solo nixpkgs e rust-overlay: i progetti che usano questo flake li ereditano con `follows`, così
   # c'è un solo nixpkgs nello store e un solo flake.lock da aggiornare.
@@ -33,13 +33,39 @@
         inherit pkgsFor;
       };
 
-      # Shell d'esempio e di prova: stable di rustup-less, tutti i moduli spenti salvo gpui.
-      devShells = eachSystem (system: {
-        default = mk {
+      # Shell pronte per progetti e CI; `default` resta Rust + gpui per retrocompatibilità.
+      devShells = eachSystem (system:
+        let
           pkgs = pkgsFor system;
-          toolchain = null;
-          modules = [ "gpui" ];
-        };
-      });
+          rust-gpui = mk {
+            inherit pkgs;
+            toolchain = null;
+            modules = [ "gpui" ];
+          };
+        in
+        {
+          default = rust-gpui;
+          inherit rust-gpui;
+          rust = mk {
+            inherit pkgs;
+            toolchain = null;
+            modules = [ ];
+          };
+          node = mk {
+            inherit pkgs;
+            withRust = false;
+            modules = [ "node" ];
+          };
+          python = mk {
+            inherit pkgs;
+            withRust = false;
+            modules = [ "python" ];
+          };
+          polyglot = mk {
+            inherit pkgs;
+            withRust = true;
+            modules = [ "node" "python" ];
+          };
+        });
     };
 }
