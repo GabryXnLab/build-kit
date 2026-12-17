@@ -84,7 +84,7 @@ Description=Pulizia delle target cargo di build a mano e agenti (build-kit/local
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/python3 $kit/pulisci-target.py --attesa 240 --forza --radice $HOME/repos --radice /tmp --radice $HOME/ci/cache/cargo-target
+ExecStart=/usr/bin/env python3 $kit/pulisci-target.py --attesa 240 --forza --radice $HOME/repos --radice /tmp --radice $HOME/ci/cache/cargo-target
 Nice=19
 IOSchedulingClass=idle
 EOF
@@ -109,7 +109,7 @@ Description=Riavvio del server sccache degli agenti se bloccato (build-kit/local
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/python3 $kit/sorveglia-sccache.py
+ExecStart=/usr/bin/env python3 $kit/sorveglia-sccache.py
 EOF
 cat > "$units/gx-sorveglia-sccache.timer" <<EOF
 $mark
