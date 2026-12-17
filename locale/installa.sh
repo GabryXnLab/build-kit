@@ -11,7 +11,7 @@
 #   ~/.local/bin/gx-link-slot      → symlink a locale/gx-link-slot (al più GX_LINK_SLOTS link insieme, incluso dai linker)
 #   ~/.local/bin/cargo             → symlink a locale/gx-cargo (semaforo di compilazione della macchina: al più
 #                                    GX_CARGO_SLOTS cargo che compilano insieme; attese in ~/.cache/gx-cargo/coda.tsv)
-#   ~/.cargo/config.toml           → build.rustc-wrapper, build.incremental = false e linker dell'host (file generato)
+#   ~/.cargo/config.toml           → build.rustc-wrapper, build.incremental = true e linker dell'host (file generato)
 #   ~/ci/tools/bin/sccache         → stessa versione e sha256 di setup/action.yml, se manca
 #   ~/.gradle/init.d/gx-remote-cache.gradle → copia di setup/gx-remote-cache.gradle: le build Gradle a mano e
 #                                    degli agenti usano la build cache del bucket (URL dal file d'ambiente)
@@ -41,18 +41,19 @@ ln -sfn "$kit/gx-cargo" "$bin/cargo"
 ln -sfn "$kit/gx-link-slot" "$bin/gx-link-slot"
 
 if [ -e "$cfg" ] && ! grep -qF "$mark" "$cfg"; then
-  echo "$cfg esiste e non è generato da qui: aggiungi a mano [build] rustc-wrapper = \"$bin/gx-sccache\" e incremental = false" >&2
+  echo "$cfg esiste e non è generato da qui: aggiungi a mano [build] rustc-wrapper = \"$bin/gx-sccache\" e incremental = true" >&2
   exit 1
 fi
 cat > "$cfg" <<EOF
 $mark: non modificarlo a mano.
 # Ogni cargo dell'utente (a mano, agenti, worktree) passa da sccache con la cache S3 della CI; nei job CI
-# il RUSTC_WRAPPER di setup prevale e gx-sccache resta inerte. Incrementale spento: sccache non mette in
-# cache i crate incrementali e le cartelle incremental/ erano il grosso del disco (1-2 GB per crate e worktree).
-# Per riaverlo in una sessione: CARGO_INCREMENTAL=1 (vince sulla config).
+# il RUSTC_WRAPPER di setup prevale e gx-sccache resta inerte. Incrementale acceso: cargo lo usa solo per i crate
+# del workspace (le dipendenze restano non incrementali e passano da sccache); rebuild dopo una modifica 5,4 → 1,3 s
+# con +185 MB di incremental/ per crate (iris-ssh, 2026-12-17). Il disco lo tiene gx-pulisci-target. La CI esporta
+# CARGO_INCREMENTAL=0, che vince sulla config; per spegnerlo in una sessione: CARGO_INCREMENTAL=0.
 [build]
 rustc-wrapper = "$bin/gx-sccache"
-incremental = false
+incremental = true
 
 # Link con l'lld del toolchain (gx-cc-lld); un progetto può sovrascriverlo nel suo .cargo/config.toml.
 [target.$(uname -m)-unknown-linux-gnu]
