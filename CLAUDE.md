@@ -30,6 +30,7 @@ python3 -m py_compile public-sync/sync.py && python3 -B -m unittest public-sync/
 actionlint .github/workflows/*.yml   # i template: copiati in un repo finto, placeholder sostituiti
 scripts/guardia-pubblico.sh       # dati personali nei file tracciati: nessun risultato, esce 0 (repo pubblico)
 locale/installa.sh --verifica        # stato di sccache, timer e disco delle build a mano, senza cambiare nulla
+bash locale/tests/test-soglie.sh     # installa.sh legge le soglie di disco da igiene/soglie.env, non le scrive
 ```
 
 ## Dove sta cosa

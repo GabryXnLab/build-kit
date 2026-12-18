@@ -15,7 +15,8 @@
 #   ~/ci/tools/bin/sccache         → stessa versione e sha256 di setup/action.yml, se manca
 #   ~/.gradle/init.d/gx-remote-cache.gradle → copia di setup/gx-remote-cache.gradle: le build Gradle a mano e
 #                                    degli agenti usano la build cache del bucket (URL dal file d'ambiente)
-#   timer di utente gx-pulisci-target (ogni 5 minuti; sotto 15 GB liberi cancella ciò che si rigenera) → locale/pulisci-target.py
+#   timer di utente gx-pulisci-target (ogni 5 minuti; sotto IGIENE_L2_GB liberi cancella ciò che si rigenera, sotto
+#                                    IGIENE_L4_GB anche i profili) → locale/pulisci-target.py
 #   timer di utente gx-sorveglia-sccache (ogni 2 minuti) → locale/sorveglia-sccache.py (riavvia il server
 #                                    4227 se bloccato)
 set -euo pipefail
@@ -78,6 +79,12 @@ if [ ! -x "$sc" ]; then
   rm -rf "$tmp"
 fi
 
+# Soglie di disco: le stesse di ogni timer della macchina (igiene/soglie.env di agent-skills), lette e mai scritte qui,
+# perché due soglie diverse sullo stesso disco fanno lavorare un timer contro l'altro.
+soglie=${IGIENE_SOGLIE:-$HOME/repos/agent-skills/igiene/soglie.env}
+if [ -r "$soglie" ]; then . "$soglie"; else echo "avviso: $soglie assente, soglie di default (15 e 12 GB)" >&2; fi
+soglia_gb=${IGIENE_L2_GB:-15} critica_gb=${IGIENE_L4_GB:-12}
+
 cat > "$units/gx-pulisci-target.service" <<EOF
 $mark
 [Unit]
@@ -85,7 +92,7 @@ Description=Pulizia delle target cargo di build a mano e agenti (build-kit/local
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/env python3 $kit/pulisci-target.py --attesa 240 --forza --radice $HOME/repos --radice /tmp --radice $HOME/ci/cache/cargo-target
+ExecStart=/usr/bin/env python3 $kit/pulisci-target.py --soglia-gb $soglia_gb --critica-gb $critica_gb --attesa 240 --forza --radice $HOME/repos --radice /tmp --radice $HOME/ci/cache/cargo-target
 Nice=19
 IOSchedulingClass=idle
 EOF
