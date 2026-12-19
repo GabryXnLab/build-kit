@@ -122,6 +122,29 @@ accendono per progetto.
 **Lavoro sui progetti (in parallelo al tool):** dividere i crate «base» più costosi in types / interfaccia /
 implementazione, nell'ordine indicato dal rapporto di cascata, misurando prima e dopo.
 
+## Baseline F0 (2026-12-19, nexus-core 4 core, cloni puliti)
+
+Tempi in secondi. «base»: il crate con più dipendenti nel workspace (fra parentesi quanti sono). «esecuzione»: secondo
+`test` senza modifiche, con `--no-fail-fast`. Il carico è il loadavg all'inizio e alla fine della fase.
+
+| progetto | crate | binari test | fredda | target GB | base (dip.) | test no-run dopo modifica al base | test run | di cui esecuzione | foglia no-run | carico |
+|---|---|---|---|---|---|---|---|---|---|---|
+| keryx | — | 49 | 76 | 0,9 | keryx-core | 31 | 76 | ~44 | 1,5 | 5-12 |
+| hestia | 21 | ~87 | 2359 | 17-20 | hestia-model (14) | 432 | 411 (fermo al primo rosso) | 118 | 9,9 | 18-30 |
+| kleis | 9 | 60 | 1322 | 4,7 | kleis-model (7) | 158 | 1203 | 331 | 9,6 | 11-39 |
+| iris | 49 | 117 | 1310 | 9,0 | iris-model (37) | 363 | 2029 | ~1665 (quasi tutto `iris_agent`) | 5,6 | 3-13 |
+| kosmos | 1 | 3 | 405 | 4,9 | kosmos (0) | 45 | 59 | 19 | 37,6 | 3-4 |
+| Riftgate (`native/riftgate-runtime`) | 1 + core | 2 | 387 | 4,0 | riftgate-core (3) | 42 | 373 | 89 | 19,4 | 3 |
+
+- Hestia, kleis e l'inizio di iris sono misurati a carico 18-39 su 4 core: limite superiore, non tempo tipico.
+- Domina la compilazione dopo una modifica al base (hestia, e in parte keryx); domina l'esecuzione in kleis, iris e
+  Riftgate. Quindi selezione e cache dei risultati (core 1 e 3 di tachys) servono a tutti; la divisione dei crate
+  base (F4) serve prima a hestia e iris (14 e 37 dipendenti).
+- Difetti visti e non corretti: `iris_agent` si è appeso oltre 65 min in un secondo run (socket in CLOSE-WAIT, CPU ~4%);
+  hestia ha 165 test rossi nel clone (`hestia-auth` `admin_api`, `webhooks_*`; causa non indagata, forse un database
+  assente); kosmos ha 1 rosso (`--test guardie`); Riftgate runtime ha 2 binari rossi.
+- Riftgate non ha un workspace unico in `native/`: è misurato solo il runtime, i test del core non sono compilati.
+
 ## 5. Piano
 
 | Fase | Contenuto | Esecutore | Criterio di fine |
@@ -135,8 +158,8 @@ implementazione, nell'ordine indicato dal rapporto di cascata, misurando prima e
 
 ## 6. Cosa resta non provato
 
-- Le misure sono su un solo progetto (keryx) con carico 5-12: F0 le estende. Il 58% di esecuzione può essere
-  diverso altrove (Riftgate, Kosmos).
+- La baseline F0 di hestia, kleis e iris è presa a carico alto: va ripetuta a carico basso prima di confrontarla
+  con i criteri di F1-F3. Il tempo di un `check` ripetuto non è misurato.
 - Il guadagno della cache dei risultati dipende da quanto i test sono ermetici: da misurare per progetto.
 - Tornare a 16 OCPU darebbe ~4× la capacità a ~127 €/mese: è una spesa che spetta al proprietario, non fa parte
   del piano.
