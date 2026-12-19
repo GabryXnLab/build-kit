@@ -2,7 +2,7 @@ name: Notifica CI su Telegram
 description: >-
   Esito di un job nel topic Telegram: gli artefatti come file se il job è riuscito, altrimenti
   un messaggio con i pulsanti per rilanciare, vedere l'errore, correggere con AI e aprire il log.
-  Best-effort: non fa mai fallire il job. Token e chat arrivano dal chiamante; senza, non
+  Best-effort: non fa mai fallire il job. Token e chat arrivano dal chiamante (o hub_url e hub_key per l'hub di Iris); senza, non
   manda niente e non avvisa (repo pubblico senza secret, fork).
 
 inputs:
@@ -47,6 +47,17 @@ inputs:
       invece di mandarne un altro. Vuoto = messaggio nuovo.
     required: false
     default: ''
+  hub_url:
+    description: >-
+      Base dell'hub di Iris (es. https://hub.example). Con hub_key pieno l'esito va a POST /api/ci/notify e
+      il token Telegram non serve; se l'hub non risponde entro 5 s si ripiega sul percorso con bot_token.
+      Vuoto = percorso Bash di sempre.
+    required: false
+    default: ''
+  hub_key:
+    description: 'Chiave HMAC dell''hub (secret IRIS_CI_KEY). Mai in argomenti di processo. Vuoto = percorso Bash.'
+    required: false
+    default: ''
   files:
     description: >-
       Un pattern per riga (glob bash con **), relativo alla radice del workspace. Usati solo
@@ -75,5 +86,7 @@ runs:
         FILES: ${{ inputs.files }}
         RUN_INPUTS: ${{ inputs.run_inputs }}
         MESSAGE_ID: ${{ inputs.message_id }}
+        HUB_URL: ${{ inputs.hub_url }}
+        HUB_KEY: ${{ inputs.hub_key }}
       run: |
         bash "$GITHUB_ACTION_PATH/notify.sh" || echo "warn: notifica Telegram non inviata"

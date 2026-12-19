@@ -3,12 +3,22 @@
 # Nessun token né identificativo qui dentro: arrivano tutti dal chiamante. I pulsanti
 # con callback_data (Annulla, Rilancia, Errore…) li gestisce il bot che riceve i
 # callback, se ne ha uno (ci-bot); per un bot qualsiasi restano pulsanti muti.
+#
+# Due percorsi. Con HUB_URL e HUB_KEY (input hub_url e hub_key) l'esito va all'hub di Iris, che compone testo e
+# tastiera e parla con Telegram (POST /api/ci/notify, firmato HMAC-SHA256 su «timestamp.corpo», finestra 300 s):
+# il token Telegram non serve sul runner. La chiave non passa mai da argv: l'HMAC è calcolato qui sotto con
+# openssl solo per SHA-256, la chiave resta in variabili e pipe. Se l'hub non risponde 200 entro 5 s, o mancano
+# jq/openssl, si ripiega sul percorso Bash di sempre (token e chat dal chiamante). Il successo con artefatti
+# (files) resta tutto sul percorso Bash: i file stanno sul runner e partono come sendDocument.
 set -uo pipefail
 shopt -s globstar nullglob
 
 # Un repo pubblico senza i secret di Telegram, o un fork, arriva qui senza token:
 # nessuna notifica e nessun avviso, perché non è un errore di chi compila.
-if [ -z "$TG_TOKEN" ] || [ -z "$TG_CHAT" ]; then
+# Con l'hub il token non serve (ma la chat sì: dice dove scrivere).
+USE_HUB=0
+[ -n "${HUB_URL:-}" ] && [ -n "${HUB_KEY:-}" ] && USE_HUB=1
+if [ -z "$TG_CHAT" ] || { [ -z "$TG_TOKEN" ] && [ "$USE_HUB" = 0 ]; }; then
   echo "Notifica Telegram saltata: token o chat non impostati."; exit 0
 fi
 # Il bot CI parla solo in un topic del supergruppo: mai in DM (chat positiva) né nel General.
@@ -55,25 +65,7 @@ curl_url() { # $1=URL, poi le opzioni di curl
   printf 'url = "%s"\n' "$url" | curl "$@" -K -
 }
 
-# Un Local Bot API Server sul runner, se c'è, porta l'upload da 50 MB a ~2 GB.
-TG_LOCAL="${TELEGRAM_API_BASE:-http://localhost:8081}"
-if curl_url "${TG_LOCAL}/bot${TG_TOKEN}/getMe" -sf -m 5 -o /dev/null 2>/dev/null; then
-  API="${TG_LOCAL}/bot${TG_TOKEN}"; MAX_BYTES=2097152000; MAX_LABEL="2 GB, server locale"
-else
-  API="https://api.telegram.org/bot${TG_TOKEN}"; MAX_BYTES=52428800; MAX_LABEL="50 MB, Bot API cloud"
-fi
-
 RESP="${RUNNER_TEMP:-/tmp}/tg_resp.json"
-call() { # $1=metodo, poi i campi -F
-  local method=$1; shift
-  local code
-  # Timeout breve per il testo (una notifica di inizio ha stallato 184 s), lungo per sendDocument.
-  local limit=20; [ "$method" = sendDocument ] && limit=600
-  code=$(curl_url "${API}/${method}" -s --connect-timeout 5 -m "$limit" -o "$RESP" -w "%{http_code}" "${DEST[@]}" "$@" || echo "000")
-  if [ "$code" = "200" ]; then echo "Telegram ${method}: ok"; return 0; fi
-  echo "warn: Telegram ${method} fallito (HTTP ${code})"; cat "$RESP" 2>/dev/null; echo
-  return 1
-}
 
 # Una riga nel log per ogni messaggio d'esito: ci-bot (storico dei tempi) la rilegge dal log del job
 # per aggiungere durata e Δ al messaggio. Un bot non riceve i propri messaggi, e l'API non dà gli input.
@@ -88,6 +80,93 @@ mark() { # $1=text|caption, $2=testo del messaggio
 
 # callback_data ha un limite di 64 byte: l'id numerico del repo invece di owner/nome.
 R="${GITHUB_REPOSITORY_ID}:${GITHUB_RUN_ID}"
+
+# --- Percorso hub ---------------------------------------------------------------------------------
+# HMAC-SHA256 di $1 con HUB_KEY, in esadecimale. La chiave non finisce mai negli argomenti di un processo
+# (`openssl dgst -hmac` li espone a ps): qui openssl calcola solo SHA-256 e il resto è printf (builtin) e pipe.
+hub_hmac() {
+  local keyhex ipad="" opad="" inner_esc="" i b part inner
+  keyhex=$(printf '%s' "$HUB_KEY" | od -An -v -tx1 | tr -d ' \n')
+  if [ "${#keyhex}" -gt 128 ]; then
+    keyhex=$(printf '%s' "$HUB_KEY" | openssl dgst -sha256 -binary | od -An -v -tx1 | tr -d ' \n')
+  fi
+  while [ "${#keyhex}" -lt 128 ]; do keyhex="${keyhex}00"; done
+  for ((i = 0; i < 128; i += 2)); do
+    b=$((16#${keyhex:i:2}))
+    printf -v part '\\x%02x' $((b ^ 0x36)); ipad+=$part
+    printf -v part '\\x%02x' $((b ^ 0x5c)); opad+=$part
+  done
+  inner=$({ printf "$ipad"; printf '%s' "$1"; } | openssl dgst -sha256 -binary | od -An -v -tx1 | tr -d ' \n')
+  for ((i = 0; i < ${#inner}; i += 2)); do printf -v part '\\x%s' "${inner:i:2}"; inner_esc+=$part; done
+  { printf "$opad"; printf "$inner_esc"; } | openssl dgst -sha256 -hex | awk '{print $NF}'
+}
+
+# 0 = l'hub ha risposto 200 con un message_id (la risposta è in $RESP).
+hub_post() {
+  command -v jq >/dev/null && command -v openssl >/dev/null || return 1
+  local body ts sig code bf
+  body=$(jq -nc --arg status "$STATUS" --arg title "$TITLE" --arg details "$DETAILS" --arg run_inputs "$RUN_INPUTS" \
+    --arg mid "$MESSAGE_ID" --arg chat "$TG_CHAT" --arg topic "$TG_TOPIC" \
+    --arg sha "${GITHUB_SHA:-}" --arg ref "${GITHUB_REF_NAME:-}" --arg wf "${GITHUB_WORKFLOW:-}" \
+    --arg attempt "${GITHUB_RUN_ATTEMPT:-1}" --arg job "${GITHUB_JOB:-}" --arg repo "${GITHUB_REPOSITORY:-}" \
+    --arg repo_id "${GITHUB_REPOSITORY_ID:-}" --arg run_id "${GITHUB_RUN_ID:-}" --arg server "${GITHUB_SERVER_URL:-}" \
+    '{status: $status, title: $title, details: $details, run_inputs: $run_inputs, chat_id: $chat, topic_id: $topic,
+      github: {sha: $sha, ref_name: $ref, workflow: $wf, run_attempt: $attempt, job: $job, repository: $repo,
+               repository_id: $repo_id, run_id: $run_id, server_url: $server}}
+     + (if $mid == "" then {} else {message_id: $mid} end)') || return 1
+  ts=$(date +%s)
+  sig=$(hub_hmac "${ts}.${body}") || return 1
+  [ "${#sig}" -eq 64 ] || return 1
+  bf="${RUNNER_TEMP:-/tmp}/iris_notify_body.$$"
+  (umask 077; printf '%s' "$body" > "$bf") || return 1
+  # URL e intestazioni arrivano a curl da stdin (-K -), come per Telegram.
+  code=$({
+    printf 'url = "%s"\n' "${HUB_URL%/}/api/ci/notify"
+    printf 'header = "Content-Type: application/json"\n'
+    printf 'header = "X-Iris-Timestamp: %s"\n' "$ts"
+    printf 'header = "X-Iris-Signature: sha256=%s"\n' "$sig"
+  } | curl -s -m 5 --connect-timeout 3 -o "$RESP" -w '%{http_code}' --data-binary "@$bf" -K - 2>/dev/null) || code=000
+  rm -f "$bf"
+  [ "$code" = "200" ] && grep -q '"message_id":[0-9]' "$RESP" 2>/dev/null
+}
+
+if [ "$USE_HUB" = 1 ] && ! { [ "$STATUS" = "success" ] && [ -n "$FILES" ]; }; then
+  if hub_post; then
+    echo "Hub Iris: notifica ${STATUS} ok"
+    case "$STATUS" in
+      started)
+        ID=$(grep -o '"message_id":[0-9]*' "$RESP" | head -1 | cut -d: -f2)
+        [ -n "$ID" ] && [ -n "${GITHUB_OUTPUT:-}" ] && echo "message_id=${ID}" >> "$GITHUB_OUTPUT"
+        ;;
+      success) mark text "${TEXT}"$'\n'"<a href=\"${RUN_URL}\">Run</a>" ;;
+      *) mark text "$TEXT" ;;
+    esac
+    exit 0
+  fi
+  echo "warn: hub Iris non raggiungibile o in errore, ripiego sul percorso Bash"
+fi
+if [ -z "$TG_TOKEN" ]; then
+  echo "Notifica Telegram saltata: token o chat non impostati."; exit 0
+fi
+
+# Un Local Bot API Server sul runner, se c'è, porta l'upload da 50 MB a ~2 GB.
+TG_LOCAL="${TELEGRAM_API_BASE:-http://localhost:8081}"
+if curl_url "${TG_LOCAL}/bot${TG_TOKEN}/getMe" -sf -m 5 -o /dev/null 2>/dev/null; then
+  API="${TG_LOCAL}/bot${TG_TOKEN}"; MAX_BYTES=2097152000; MAX_LABEL="2 GB, server locale"
+else
+  API="https://api.telegram.org/bot${TG_TOKEN}"; MAX_BYTES=52428800; MAX_LABEL="50 MB, Bot API cloud"
+fi
+
+call() { # $1=metodo, poi i campi -F
+  local method=$1; shift
+  local code
+  # Timeout breve per il testo (una notifica di inizio ha stallato 184 s), lungo per sendDocument.
+  local limit=20; [ "$method" = sendDocument ] && limit=600
+  code=$(curl_url "${API}/${method}" -s --connect-timeout 5 -m "$limit" -o "$RESP" -w "%{http_code}" "${DEST[@]}" "$@" || echo "000")
+  if [ "$code" = "200" ]; then echo "Telegram ${method}: ok"; return 0; fi
+  echo "warn: Telegram ${method} fallito (HTTP ${code})"; cat "$RESP" 2>/dev/null; echo
+  return 1
+}
 
 # Con MESSAGE_ID (dallo step con status started) l'esito riscrive quel messaggio invece di
 # mandarne un secondo; se non si può più modificare, ne manda uno nuovo.
