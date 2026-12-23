@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
-# Semaforo di compilazione della macchina: al più GX_CARGO_SLOTS (predefinito 4) cargo che COMPILANO insieme, per
+# Semaforo di compilazione della macchina: al più N cargo che COMPILANO insieme, per
 # tutti i progetti e gli agenti di questa macchina. installa.sh lo mette come ~/.local/bin/cargo, davanti al cargo
-# di rustup; i runner CI non hanno ~/.local/bin nel PATH e non passano di qui.
+# di rustup; ci passa anche un job CI che ha ~/.local/bin nel PATH.
+# N: TACHYS_SLOT, poi GX_CARGO_SLOTS, altrimenti max(2, core fisici / 2). La cartella dei lock non dipende da
+# XDG_RUNTIME_DIR: servizi, runner e cron non ce l'hanno, e seguirla dava due code sulla stessa macchina (2026-12-23).
+# Le due regole sono le stesse di `tachys` (e la cartella di gx-link-slot): si cambiano insieme.
 #
 # Perché (2026-11-25, ricetta ottimizza-claude rev. 2026-11-25.1): con tre autopiloti Rust e i loro subagenti il carico
 # arrivava a 46-100 su 16 core con 13 GB di swap; i subagenti di Athena passavano il 72% del tempo ad aspettare cargo e
@@ -28,8 +31,20 @@ for d in "${dirs[@]}"; do
 done
 [ -z "$real" ] && { echo "cargo (gx-cargo): cargo vero non trovato nel PATH" >&2; exit 127; }
 
-slots=${GX_CARGO_SLOTS:-4}
-{ [ "$slots" = 0 ] || [ -n "${GX_CARGO_SLOT:-}" ]; } && exec "$real" "$@"
+core_macchina() { # core fisici accesi: uguale per ogni processo, qualunque affinità o quota abbia
+  local c p i n
+  n=$(for c in /sys/devices/system/cpu/cpu[0-9]*/topology; do
+    read -r p <"$c/physical_package_id" && read -r i <"$c/core_id" && echo "$p $i"
+  done 2>/dev/null | sort -u | wc -l)
+  [ "$n" -gt 0 ] || n=$(nproc --all)
+  echo "$n"
+}
+slots=
+for v in "${TACHYS_SLOT:-}" "${GX_CARGO_SLOTS:-}"; do
+  [[ $v =~ ^[0-9]+$ ]] && [ "$v" -gt 0 ] && { slots=$v; break; }
+done
+[ -n "$slots" ] || { slots=$(( $(core_macchina) / 2 )); [ "$slots" -ge 2 ] || slots=2; }
+{ [ "${GX_CARGO_SLOTS:-}" = 0 ] || [ -n "${GX_CARGO_SLOT:-}" ]; } && exec "$real" "$@"
 
 # sottocomando = primo argomento non opzione (salta `+toolchain` e le opzioni globali come -q, -v, --locked)
 sub="" pre=()
@@ -53,15 +68,31 @@ if [ -z "${CARGO_BUILD_JOBS:-}" ] && ! has -j "${own[@]}" && ! printf '%s\n' "${
   export CARGO_BUILD_JOBS=$j
 fi
 
-dir=${XDG_RUNTIME_DIR:-/tmp}/gx-cargo
+uid=$(id -u)
+if [ -n "${GX_CARGO_DIR:-}" ]; then # solo per i test
+  dir=$GX_CARGO_DIR vecchia=$GX_CARGO_DIR-vecchia
+else
+  dir=/tmp/gx-cargo-$uid vecchia=/tmp/gx-cargo
+  [ -d "/run/user/$uid" ] && [ -O "/run/user/$uid" ] && dir=/run/user/$uid/gx-cargo
+fi
+# `vecchia` è la cartella di chi segue ancora la regola di prima senza XDG_RUNTIME_DIR: finché esiste, uno slot vale solo
+# se è libero anche lì (fd 7). Qui non la crea nessuno: tolta quella, la transizione è finita.
+prendi() {
+  exec 9>"$dir/slot-$1"
+  if flock -n 9; then
+    [ -d "$vecchia" ] && [ -O "$vecchia" ] || return 0
+    exec 7>"$vecchia/slot-$1" && flock -n 7 && return 0
+    exec 7>&-
+  fi
+  exec 9>&-
+  return 1
+}
 mkdir -p "$dir" "$HOME/.cache/gx-cargo"
 max=${GX_CARGO_ATTESA:-1800}
 t0=$(date +%s) detto=
 while :; do
   for i in $(seq 1 "$slots"); do
-    exec 9>"$dir/slot-$i"
-    flock -n 9 && break 2
-    exec 9>&-
+    prendi "$i" && break 2
   done
   now=$(date +%s)
   if [ -z "$detto" ] && [ $((now - t0)) -ge 5 ]; then
@@ -77,22 +108,22 @@ done
 waited=$(( $(date +%s) - t0 ))
 [ "$waited" -gt 0 ] && printf '%s\t%s\t%s\t%s\n' "$(date '+%F %T')" "$waited" "$PWD" "$sub" >>"$HOME/.cache/gx-cargo/coda.tsv"
 
-# Il figlio non eredita fd 9: un demone lanciato da una build (server sccache) terrebbe lo slot per sempre.
+# Il figlio non eredita fd 9 e 7: un demone lanciato da una build (server sccache) terrebbe lo slot per sempre.
 pid=
 fwd() { [ -n "$pid" ] && kill -"$1" "$pid" 2>/dev/null; }
 trap 'fwd TERM' TERM; trap 'fwd INT' INT; trap 'fwd HUP' HUP
-compila() { GX_CARGO_SLOT=1 "$real" "$@" 9>&- & pid=$!; wait "$pid"; local rc=$?; [ $rc -gt 128 ] && wait "$pid"; return $rc; }
+compila() { GX_CARGO_SLOT=1 "$real" "$@" 9>&- 7>&- & pid=$!; wait "$pid"; local rc=$?; [ $rc -gt 128 ] && wait "$pid"; return $rc; }
 
 case $sub in
   test|t|bench)
     if has --no-run "${own[@]}" || has --doc "${own[@]}"; then compila "$@"; exit $?; fi
     compila "${pre[@]}" "$sub" "${own[@]}" --no-run 2> >(grep -vE '^\s*(Executable|Finished) ' >&2)
     rc=$?; [ "$rc" = 0 ] || exit "$rc"
-    exec 9>&-
+    exec 9>&- 7>&-
     GX_CARGO_SLOT=1 exec "$real" "$@" ;;
   run|r)
     compila "${pre[@]}" build "${own[@]}"; rc=$?; [ "$rc" = 0 ] || exit "$rc"
-    exec 9>&-
+    exec 9>&- 7>&-
     GX_CARGO_SLOT=1 exec "$real" "$@" ;;
   *) compila "$@"; exit $? ;;
 esac

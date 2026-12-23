@@ -14,8 +14,8 @@ servono solo i due punti di aggancio della macchina, che stanno in `locale/insta
    contratto (compila sotto slot, esegue i test fuori, `GX_CARGO_SLOT=1` passa diretto), più: priorità alta al ciclo
    interno (check/test/build dev), bassa a `--release`/`--target`/`install` (non prende l'ultimo slot, cede a
    un'alta in attesa, `nice 10` + ioprio idle), slot = `max(2, core_reali/2)` (2 su nexus-core, `TACHYS_SLOT` lo
-   forza), job dati dagli slot occupati. Stessi file di lock (`$XDG_RUNTIME_DIR/gx-cargo/slot-N`): durante la
-   transizione `GX_CARGO_SLOTS` e `TACHYS_SLOT` vanno messi uguali, o i due conteggi non si vedono a vicenda.
+   forza), job dati dagli slot occupati. Stessi file di lock e stesso numero di slot, con la stessa regola
+   dal 2026-12-23 (`2026-12-23-gx-cargo-cartella-unica.md`).
    Attese in `~/.cache/tachys/coda.jsonl`.
 2. **Raccoglitore**: il timer chiama anche `tachys gc` (default su `~/repos` e `~/ci/cache/cargo-target`): toglie
    le varianti vecchie dello stesso crate (stesso nome, hash diverso) in `deps/` ed `examples/` con fingerprint
