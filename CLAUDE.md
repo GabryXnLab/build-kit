@@ -30,6 +30,7 @@ python3 -m py_compile public-sync/sync.py && python3 -B -m unittest public-sync/
 actionlint .github/workflows/*.yml   # i template: copiati in un repo finto, placeholder sostituiti
 scripts/guardia-pubblico.sh       # dati personali nei file tracciati: nessun risultato, esce 0 (repo pubblico)
 locale/installa.sh --verifica        # stato di sccache, timer e disco delle build a mano, senza cambiare nulla
+bash locale/tests/test-coda.sh       # semaforo di gx-cargo con un cargo finto: cartella unica, slot, transizione
 bash locale/tests/test-soglie.sh     # installa.sh legge le soglie di disco da igiene/soglie.env, non le scrive
 ```
 
@@ -45,7 +46,7 @@ bash locale/tests/test-soglie.sh     # installa.sh legge le soglie di disco da i
 | Toolchain Nix comuni: `lib.mkDevShell`, moduli gpui/android/go, azione `nix-env` | `flake.nix`, `nix/`, `nix-env/` | [`docs/nix.md`](docs/nix.md) |
 | Esito su Telegram | `notify/` (copia pubblica di `ci-bot/notify`) | sotto, «Il repo è pubblico» |
 | Più build in un colpo (`gh workflow run`) | `bin/ci-batch` (tabella `TARGETS`) | `README.it.md` §Per chi lo mantiene |
-| Build Rust e Gradle a mano e degli agenti sulla macchina: sccache su disco (lo strato S3 è spento: bucket rimosso), linker lld, semaforo di compilazione (`cargo` → `gx-cargo`, al più 4 cargo che compilano insieme), pulizia delle target, sorveglianza di sccache | `locale/` | intestazioni di `installa.sh`, `gx-cargo`, `gx-sccache`, `pulisci-target.py`, `sorveglia-sccache.py` |
+| Build Rust e Gradle a mano e degli agenti sulla macchina: sccache su disco (lo strato S3 è spento: bucket rimosso), linker lld, semaforo di compilazione (`cargo` → `gx-cargo`, al più max(2, core/2) cargo che compilano insieme; cartella dei lock e numero di slot hanno la stessa regola di `tachys`, si cambiano insieme), pulizia delle target, sorveglianza di sccache | `locale/` | intestazioni di `installa.sh`, `gx-cargo`, `gx-sccache`, `pulisci-target.py`, `sorveglia-sccache.py` |
 | Pubblicare un progetto: repo privato + specchio pubblico (sync, scanner, secret, checklist) | `public-sync/`, `.github/workflows/public-sync.yml`, `templates/publish/` | [`docs/pubblicare.md`](docs/pubblicare.md) |
 
 ## Architettura delle build

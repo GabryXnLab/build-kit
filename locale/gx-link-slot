@@ -2,10 +2,16 @@
 # GX_LINK_SLOTS (2) link insieme su nexus-core. Il link sfugge al semaforo di gx-cargo e a -j (cargo linka in
 # parallelo tutti i binari di tests/: athena-service 78, ~1 GB l'uno) ed è lui a mandare la macchina in swap
 # (13 GB il 2026-11-25). Il lock (fd 8) passa al cc che segue con exec e si libera quando il link finisce.
+# La cartella ha la stessa regola di gx-cargo e tachys, che non dipende dall'ambiente: si cambiano insieme.
 # Oltre 1200 s di attesa si linka senza slot: un link non fallisce mai per il semaforo. GX_LINK_SLOTS=0 lo spegne.
 gx_n=${GX_LINK_SLOTS:-2}
 if [ "$gx_n" != 0 ] && command -v flock >/dev/null 2>&1; then
-  gx_d=${XDG_RUNTIME_DIR:-/tmp}/gx-cargo; mkdir -p "$gx_d"; gx_t0=$(date +%s); gx_ok=
+  gx_u=$(id -u); gx_d=${GX_CARGO_DIR:-} # GX_CARGO_DIR solo per i test
+  if [ -z "$gx_d" ]; then
+    gx_d=/tmp/gx-cargo-$gx_u
+    [ -d "/run/user/$gx_u" ] && [ -O "/run/user/$gx_u" ] && gx_d=/run/user/$gx_u/gx-cargo
+  fi
+  mkdir -p "$gx_d"; gx_t0=$(date +%s); gx_ok=
   while [ -z "$gx_ok" ]; do
     gx_i=1
     while [ "$gx_i" -le "$gx_n" ]; do

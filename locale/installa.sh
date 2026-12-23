@@ -10,7 +10,7 @@
 #   ~/.local/bin/gx-cc-lld         → symlink a locale/gx-cc-lld (linker: lld del toolchain, fuori dalla CI)
 #   ~/.local/bin/gx-link-slot      → symlink a locale/gx-link-slot (al più GX_LINK_SLOTS link insieme, incluso dai linker)
 #   ~/.local/bin/cargo             → symlink a locale/gx-cargo (semaforo di compilazione della macchina: al più
-#                                    GX_CARGO_SLOTS cargo che compilano insieme; attese in ~/.cache/gx-cargo/coda.tsv)
+#                                    max(2, core/2) cargo che compilano insieme; attese in ~/.cache/gx-cargo/coda.tsv)
 #   ~/.cargo/config.toml           → build.rustc-wrapper, build.incremental = true e linker dell'host (file generato)
 #   ~/ci/tools/bin/sccache         → stessa versione e sha256 di setup/action.yml, se manca
 #   ~/.gradle/init.d/gx-remote-cache.gradle → copia di setup/gx-remote-cache.gradle: le build Gradle a mano e
@@ -28,7 +28,7 @@ mark="# Generato da build-kit/locale/installa.sh"
 
 if [ "${1:-}" = --verifica ]; then
   ls -l "$bin/gx-sccache" "$bin/cargo"; cat "$cfg"
-  echo "slot di compilazione: ${GX_CARGO_SLOTS:-4}; attese registrate: $(wc -l <"$HOME/.cache/gx-cargo/coda.tsv" 2>/dev/null || echo 0)"
+  echo "slot di compilazione: ${TACHYS_SLOT:-${GX_CARGO_SLOTS:-max(2, core fisici / 2)}}; attese registrate: $(wc -l <"$HOME/.cache/gx-cargo/coda.tsv" 2>/dev/null || echo 0)"
   systemctl --user list-timers gx-pulisci-target.timer gx-sorveglia-sccache.timer --no-pager
   "$bin/gx-sccache" --show-stats | grep -E 'Cache location|Compile requests |Cache hits  |Cache misses  '
   df -h /
