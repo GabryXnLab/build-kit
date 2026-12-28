@@ -81,24 +81,39 @@ def find_targets():
     return sorted(out)
 
 
+def is_profile(p):
+    # Fino a cargo 1.99 il profilo ha .fingerprint/ e deps/; da 1.100 solo build/<pacchetto>/<hash>/ e i lock.
+    return os.path.isdir(os.path.join(p, ".fingerprint")) or (
+        os.path.isdir(os.path.join(p, "build")) and any(os.path.exists(os.path.join(p, n)) for n in LOCKS))
+
+
+def unit_dirs(p):
+    """Unità della disposizione di cargo 1.100: <profilo>/build/<pacchetto>/<hash>/."""
+    if os.path.isdir(os.path.join(p, ".fingerprint")):
+        return
+    for pkg in os.scandir(os.path.join(p, "build")):
+        if pkg.is_dir(follow_symlinks=False):
+            yield from (u for u in os.scandir(pkg.path) if u.is_dir(follow_symlinks=False))
+
+
 def profile_dirs(t):
-    """Cartelle con deps/ e .fingerprint/: target/<profilo> e target/<triple>/<profilo>."""
+    """Profili di una target: target/<profilo> e target/<triple>/<profilo>."""
     res = []
     for e in os.scandir(t):
         if not e.is_dir(follow_symlinks=False):
             continue
-        if os.path.isdir(os.path.join(e.path, ".fingerprint")):
+        if is_profile(e.path):
             res.append(e.path)
         else:
             for f in os.scandir(e.path):
-                if f.is_dir(follow_symlinks=False) and os.path.isdir(os.path.join(f.path, ".fingerprint")):
+                if f.is_dir(follow_symlinks=False) and is_profile(f.path):
                     res.append(f.path)
     return res
 
 
 def last_use(p):
     m = 0
-    for sub in ("", "deps", ".fingerprint", "build"):
+    for sub in ("", "deps", ".fingerprint", "build", "incremental"):
         try:
             m = max(m, os.stat(os.path.join(p, sub)).st_mtime)
         except OSError:
@@ -108,6 +123,14 @@ def last_use(p):
             m = max(m, os.stat(os.path.join(p, n)).st_mtime)
         except OSError:
             pass
+    try:
+        for u in unit_dirs(p):
+            m = max(m, u.stat(follow_symlinks=False).st_mtime)
+            out = os.path.join(u.path, "out")
+            if os.path.isdir(out):
+                m = max(m, os.stat(out).st_mtime)
+    except OSError:
+        return now  # albero che cambia sotto i piedi: una build è in corso
     return m
 
 
@@ -218,8 +241,9 @@ def light(t, minutes):
             for e in os.scandir(inc):
                 if e.stat(follow_symlinks=False).st_mtime < lim:
                     rm(e.path, "incrementali")
-        deps = os.path.join(p, "deps")
-        if os.path.isdir(deps):
+        for deps in [os.path.join(p, "deps"), *(os.path.join(u.path, "out") for u in list(unit_dirs(p)))]:
+            if not os.path.isdir(deps):
+                continue
             for e in os.scandir(deps):
                 if not TEST_EXE.match(e.name) or not e.is_file(follow_symlinks=False):
                     continue

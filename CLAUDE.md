@@ -32,6 +32,7 @@ scripts/guardia-pubblico.sh       # dati personali nei file tracciati: nessun ri
 locale/installa.sh --verifica        # stato di sccache, timer e disco delle build a mano, senza cambiare nulla
 bash locale/tests/test-coda.sh       # semaforo di gx-cargo con un cargo finto: cartella unica, slot, transizione
 bash locale/tests/test-soglie.sh     # installa.sh legge le soglie di disco da igiene/soglie.env, non le scrive
+bash locale/tests/test-pulisci-target.sh  # pulizia delle target: disposizione di cargo fino a 1.99 e da 1.100
 ```
 
 ## Dove sta cosa
