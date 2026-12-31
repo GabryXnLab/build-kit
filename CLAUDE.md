@@ -50,7 +50,7 @@ bash locale/tests/test-pulisci-target.sh  # pulizia delle target: disposizione d
 | Esito su Telegram | `notify/` (copia pubblica di `ci-bot/notify`) | sotto, «Il repo è pubblico» |
 | Più build in un colpo (`gh workflow run`) | `bin/ci-batch` (tabella `TARGETS`) | `README.it.md` §Per chi lo mantiene |
 | Build Rust e Gradle a mano e degli agenti sulla macchina: sccache su disco (lo strato S3 è spento: bucket rimosso), linker lld, semaforo di compilazione (`cargo` → `gx-cargo`, al più max(2, core/2) cargo che compilano insieme; cartella dei lock e numero di slot hanno la stessa regola di `tachys`, si cambiano insieme), pulizia delle target, sorveglianza di sccache | `locale/` | intestazioni di `installa.sh`, `gx-cargo`, `gx-sccache`, `pulisci-target.py`, `sorveglia-sccache.py` |
-| Prove su qualunque macchina: `ambiente.toml` (programmi, repo fratelli, Postgres/Garage/OpenBao usa e getta) e il suo kit | `ambiente/ambiente.py` | sotto, §Prove su qualunque macchina; formato in `README.it.md` §ambiente |
+| Prove su qualunque macchina: `ambiente.toml` (programmi, repo fratelli, Postgres/Garage/OpenBao usa e getta, strumenti uv/Python/Node/Flutter) e il suo kit | `ambiente/ambiente.py` | sotto, §Prove su qualunque macchina; formato in `README.it.md` §ambiente |
 | Pubblicare un progetto: repo privato + specchio pubblico (sync, scanner, secret, checklist) | `public-sync/`, `.github/workflows/public-sync.yml`, `templates/publish/` | [`docs/pubblicare.md`](docs/pubblicare.md) |
 
 ## Architettura delle build
@@ -189,6 +189,8 @@ I test di un progetto devono girare su una VM, un job di Cloud Run o un contenit
 - `ambiente.py` resta un file solo, di sola libreria standard e valido per Python 3.11: chi lancia su macchine esterne lo copia da `origin/main`.
 - Una versione nuova di Garage o OpenBao è una voce di `BINARI` con lo sha256 delle due architetture (Garage non pubblica
   checksum: si confronta con il binario dell'immagine ufficiale), poi `servizi.sh`.
+- Una versione nuova di uno strumento è una voce di `STRUMENTI` con lo sha256 preso dalla fonte di chi lo pubblica
+  (`SHASUMS256.txt` di Node, `SHA256SUMS` di python-build-standalone, `.sha256` di uv, `releases_linux.json` di Flutter).
 
 ## Convenzioni
 

@@ -204,6 +204,10 @@ zip = "zip"
 [librerie]                  # modulo pkg-config = pacchetti apt (anche quelli caricati solo a runtime)
 "libudev" = "libudev-dev"
 
+[strumenti]                 # strumento = "versione": archivio con sha256 fissato nel kit, davanti al PATH
+node = "22"
+python = "3.12"
+
 [chiedono]                  # prove che vogliono ciò che una macchina in affitto può non avere, col nome intero di nextest
 cgroup = ["mio-crate::esterni prova_col_cgroup"]              # un cgroup v2 diverso da «/»
 render = ["mio-crate::esterni grafica::prova_col_nodo"]       # /dev/dri/renderD*
@@ -233,9 +237,19 @@ file = { TEST_VAULT = ["VAULT_ADDR={endpoint}", "VAULT_TOKEN={token}"] }
 | `garage` | 2.5.0 | `{endpoint}` `{regione}` `{bucket}` `{chiave}` `{segreto}` |
 | `openbao` | 2.7.2 (in memoria) | `{endpoint}` `{token}` |
 
+| Strumento | Versioni | Note |
+| :--- | :--- | :--- |
+| `uv` | 0.14.0 | |
+| `python` | 3.12, 3.13 | python-build-standalone |
+| `node` | 20, 22, 24 | `pnpm` e `yarn` da corepack, alla versione di `packageManager` |
+| `flutter` | 3.47.4 | solo x86_64; in `[programmi]` vanno `unzip`, `xz`, `zip` se mancano |
+
+Uno strumento o una versione che il kit non ha è un errore di lettura; un'architettura senza archivio, di `verifica` ed `esegui`.
+Niente cache fra una corsa e l'altra: le dipendenze del progetto si installano nel `comando`.
+
 ```bash
 ambiente.py verifica                # tutto ciò che manca, una riga per voce con il rimedio; esce 1
-ambiente.py prepara                 # lo installa: apt (da root o con sudo -n), binari con sha256 fissato
+ambiente.py prepara                 # lo installa: apt (da root o con sudo -n), binari e strumenti con sha256 fissato
 ambiente.py esegui [-- comando]     # avvia i servizi, esporta, esegue, spegne anche su segnale; esce col codice del comando
 ```
 
