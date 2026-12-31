@@ -1,5 +1,6 @@
 """Contratto di `ambiente.toml` e comportamento di `esegui`, senza rete né servizi veri (quelli: servizi.sh)."""
 import os
+import resource
 import signal
 import subprocess
 import sys
@@ -26,7 +27,7 @@ class Dichiarazione(unittest.TestCase):
 
     def test_rifiuta_gli_errori_di_scrittura(self):
         for testo, atteso in {
-            'comandi = "x"': "chiave ignota", 'minuti = "20"': "int", 'kernel = "nuovo"': "kernel",
+            'comandi = "x"': "chiave ignota", 'minuti = "20"': "int", 'kernel = "nuovo"': "kernel", 'memlock = 0': "MiB",
             '[programmi]\nzip = 1': "testo", '[fratelli]\nX = "../fuori"': "fratelli",
             '[servizi.a]\ntipo = "mysql"': "tipo", '[servizi.a]\ntipo = "garage"': "nessuno saprebbe",
             '[servizi.a]\ntipo = "garage"\nversione = "9"\nesporta = { X = "{endpoint}" }': "non prevista",
@@ -69,6 +70,25 @@ class Comandi(unittest.TestCase):
         r = self.lancia("verifica", toml='[librerie]\nnon-esiste-mai = "pacco-dev"\n')
         self.assertEqual(1, r.returncode, r.stdout + r.stderr)
         self.assertIn("apt install pacco-dev", r.stdout)
+
+    def test_programma_fuori_dal_path_col_percorso_intero(self):
+        server = self.dir / "sftp-server"
+        toml = f'[programmi]\n"{server}" = "openssh-sftp-server"\n'
+        self.assertIn("apt install openssh-sftp-server", self.lancia("verifica", toml=toml).stdout)
+        server.touch(0o755)
+        self.assertEqual(0, self.lancia("verifica", toml=toml).returncode)
+
+    def test_memlock_alza_il_morbido_e_rifiuta_oltre_il_duro(self):
+        def limita(morbido, duro):
+            return lambda: resource.setrlimit(resource.RLIMIT_MEMLOCK, (morbido, duro))
+        (self.dir / "ambiente.toml").write_text('comando = "ulimit -Sl"\nmemlock = 2\n')
+        for morbido, duro, atteso in ((2**16, 2**21, (0, "2048")), (2**21, 2**21, (0, "2048")),
+                                      (2**16, 2**20, (ambiente.NON_PRONTO, ""))):
+            with self.subTest(morbido=morbido, duro=duro):
+                r = subprocess.run([sys.executable, "-B", KIT, "esegui"], cwd=self.dir, capture_output=True, text=True,
+                                   preexec_fn=limita(morbido, duro))
+                self.assertEqual(atteso, (r.returncode, r.stdout.strip()), r.stderr)
+        self.assertIn("1024 KiB, servono 2 MiB", r.stderr)
 
     def test_verifica_elenca_tutto(self):
         r = self.lancia("verifica", toml='kernel = "99.1"\n[programmi]\nnon-esiste-mai = "pacco"\n[fratelli]\nVETTORI = "altro/v"\n')
