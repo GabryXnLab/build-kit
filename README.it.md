@@ -195,9 +195,11 @@ comando = "cargo test --workspace --locked --no-fail-fast"
 minuti = 20                 # con `macchina`, per chi lancia su macchine esterne
 macchina = "arm"
 kernel = "5.3"              # minimo, solo se inevitabile
+memlock = 256               # MiB bloccabili con mlock; `esegui` alza il limite morbido, il duro deve bastare
 
-[programmi]                 # comando nel PATH = pacchetti apt
+[programmi]                 # comando nel PATH, o percorso intero di chi ne sta fuori = pacchetti apt
 zip = "zip"
+"/usr/lib/openssh/sftp-server" = "openssh-sftp-server"
 
 [librerie]                  # modulo pkg-config = pacchetti apt (anche quelli caricati solo a runtime)
 "libudev" = "libudev-dev"

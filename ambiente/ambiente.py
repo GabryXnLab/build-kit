@@ -12,6 +12,7 @@ import json
 import os
 import platform
 import re
+import resource
 import secrets
 import shlex
 import shutil
@@ -104,7 +105,7 @@ def leggi(testo: str) -> dict:
         conf = tomllib.loads(testo)
     except tomllib.TOMLDecodeError as e:
         raise Errore(f"ambiente.toml: {e}") from None
-    _chiavi(conf, {"comando": str, "minuti": int, "macchina": str, "kernel": str, "programmi": dict, "librerie": dict,
+    _chiavi(conf, {"comando": str, "minuti": int, "macchina": str, "kernel": str, "memlock": int, "programmi": dict, "librerie": dict,
                    "fratelli": dict,
                    "servizi": dict, "chiedono": dict}, "ambiente.toml")
     _chiavi(conf.get("chiedono", {}), {k: list for k in CAPACITA}, "[chiedono]")
@@ -113,6 +114,8 @@ def leggi(testo: str) -> dict:
             raise Errore(f"[chiedono]: «{k}» vuole nomi interi come li scrive nextest, \"crate::binario modulo::prova\"")
     if not re.fullmatch(r"\d+(\.\d+)*", conf.get("kernel", "0")):
         raise Errore("ambiente.toml: «kernel» deve essere come \"5.3\"")
+    if conf.get("memlock", 1) < 1:
+        raise Errore("ambiente.toml: «memlock» è in MiB, almeno 1")
     _testi(conf.get("programmi", {}), "[programmi]")
     _testi(conf.get("librerie", {}), "[librerie]")
     _testi(conf.get("fratelli", {}), "[fratelli]")
@@ -203,6 +206,11 @@ def _librerie(conf: dict) -> dict[str, str]:
             if not pc or subprocess.run([pc, "--exists", m], capture_output=True).returncode}
 
 
+def _memlock(conf: dict, limite: int) -> bool:
+    """Se `limite` (RLIMIT_MEMLOCK in byte) copre quello dichiarato."""
+    return limite == resource.RLIM_INFINITY or limite >= conf.get("memlock", 0) * 2**20
+
+
 def mancanze(conf: dict) -> tuple[list[str], list[str]]:
     """Ciò che `prepara` sa installare e ciò che no."""
     installabili, altre = [], []
@@ -220,6 +228,9 @@ def mancanze(conf: dict) -> tuple[list[str], list[str]]:
     numeri = lambda v: [int(n) for n in re.findall(r"\d+", v)[:3]]  # noqa: E731
     if numeri(platform.release()) < numeri(conf.get("kernel", "0")):
         altre.append(f"kernel {platform.release()}: serve almeno {conf['kernel']}; usa un'altra macchina")
+    if not _memlock(conf, massimo := resource.getrlimit(resource.RLIMIT_MEMLOCK)[1]):
+        altre.append(f"memoria bloccabile: RLIMIT_MEMLOCK arriva a {massimo // 1024} KiB, servono {conf['memlock']} MiB; "
+                     "alza il limite o usa un'altra macchina")
     return installabili, altre
 
 
@@ -415,6 +426,9 @@ def esegui(conf: dict, comando: list[str]) -> int:
     segnali = [s for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP) if signal.getsignal(s) != signal.SIG_IGN]
     for s in segnali:
         signal.signal(s, ferma)
+    morbido, duro = resource.getrlimit(resource.RLIMIT_MEMLOCK)
+    if not _memlock(conf, morbido):
+        resource.setrlimit(resource.RLIMIT_MEMLOCK, (conf["memlock"] * 2**20, duro))
     accesi, figlio = [], None
     with tempfile.TemporaryDirectory(prefix="ambiente-", ignore_cleanup_errors=True) as t:
         try:
