@@ -1,5 +1,7 @@
 """Contratto di `ambiente.toml` e comportamento di `esegui`, senza rete né servizi veri (quelli: servizi.sh)."""
+import hashlib
 import os
+import platform
 import resource
 import signal
 import subprocess
@@ -140,6 +142,58 @@ class Comandi(unittest.TestCase):
         for largo in ('render = ["dmabuf"]', 'render = ["a::esterni m::*"]', 'render = []', 'gpu = ["a b"]'):
             with self.subTest(largo), self.assertRaises(ambiente.Errore):
                 ambiente.leggi("[chiedono]\n" + largo)
+
+
+class Strumenti(unittest.TestCase):
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.dir = Path(t.name)
+        sorgente = self.dir / "sorgente" / "tutto" / "bin"
+        sorgente.mkdir(parents=True)
+        (sorgente / "finto").write_text("#!/bin/sh\necho sono-il-finto\n")
+        (sorgente / "finto").chmod(0o755)
+        archivio = self.dir / "a.tar.gz"
+        subprocess.run(["tar", "-czf", archivio, "-C", self.dir / "sorgente", "tutto"], check=True)
+        self.sha = hashlib.sha256(archivio.read_bytes()).hexdigest()
+        self.url = archivio.as_uri()
+        self.casa = self.dir / "casa"
+        p = mock.patch.object(ambiente, "_cartelle_binari", lambda: [self.casa])
+        p.start()
+        self.addCleanup(p.stop)
+
+    def voce(self, sha, arch=None):
+        return mock.patch.dict(ambiente.STRUMENTI, {("finto", "1", arch or platform.machine()): (self.url, sha, "tutto/bin")})
+
+    def test_si_installa_e_va_davanti_al_path(self):
+        with self.voce(self.sha):
+            conf = ambiente.leggi('[strumenti]\nfinto = "1"\n')
+            self.assertIn("finto 1", ambiente.mancanze(conf)[0][0])
+            self.assertEqual([], ambiente.prepara(conf))
+            uscita = self.dir / "uscita"
+            self.assertEqual(0, ambiente.esegui(conf, ["bash", "-c", f"finto > {uscita}"]))
+            self.assertEqual("sono-il-finto\n", uscita.read_text())
+
+    def test_sha_sbagliato_non_si_estrae(self):
+        with self.voce("0" * 64), mock.patch.object(ambiente.subprocess, "run") as estrai:
+            with self.assertRaisesRegex(ambiente.Errore, "sha256"):
+                ambiente._installa_strumento("finto", "1")
+            estrai.assert_not_called()
+        self.assertEqual([], list(self.casa.iterdir()))
+
+    def test_versione_nome_o_architettura_ignoti(self):
+        with self.assertRaisesRegex(ambiente.Errore, "non previsto"):
+            ambiente.leggi('[strumenti]\nnode = "19"')
+        with self.assertRaisesRegex(ambiente.Errore, "ignoto"):
+            ambiente.leggi('[strumenti]\nruby = "3"')
+        with self.voce(self.sha, "vax"):
+            conf = ambiente.leggi('[strumenti]\nfinto = "1"')
+            self.assertIn("nessun archivio", ambiente.mancanze(conf)[1][0])
+            self.assertEqual(ambiente.NON_PRONTO, ambiente.esegui(conf, ["false"]))
+
+    def test_impronte_ben_formate(self):
+        for url, sha, _ in ambiente.STRUMENTI.values():
+            self.assertRegex(sha, "^[0-9a-f]{64}$", url)
 
 
 class Binari(unittest.TestCase):

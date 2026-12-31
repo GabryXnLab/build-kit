@@ -106,7 +106,7 @@ Check performed for this README: see "Verification" below.
 | [`pick-runner`](pick-runner/action.yml) | chooses the runner by free capacity |
 | [`public-sync`](public-sync/action.yml) | publishes a private repo to a public mirror as one-commit PRs, behind a leak scanner |
 | [`s3-cache`](s3-cache/action.yml) | dependency archives on S3 (currently switched off) |
-| [`ambiente`](ambiente/ambiente.py) | runs a project's tests on any Linux machine: requirements declared in `ambiente.toml`, disposable Postgres, Garage and OpenBao ([format, in Italian](README.it.md#ambiente-i-test-su-qualunque-macchina)) |
+| [`ambiente`](ambiente/ambiente.py) | runs a project's tests on any Linux machine: requirements declared in `ambiente.toml`, pinned uv, Python, Node and Flutter, disposable Postgres, Garage and OpenBao ([format, in Italian](README.it.md#ambiente-i-test-su-qualunque-macchina)) |
 | [`bin/ci-batch`](bin/ci-batch) | launches several builds of the org at once |
 
 Sibling repositories that use this kit as reusable workflows, one per stack:

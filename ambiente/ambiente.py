@@ -2,7 +2,7 @@
 """Ciò che i test di un progetto chiedono alla macchina, dichiarato in `ambiente.toml`. Formato e uso: README.it.md §ambiente.
 
     ambiente.py verifica                  elenca tutto ciò che manca, con il rimedio; esce 1
-    ambiente.py prepara                   installa ciò che manca (apt da root o con sudo; binari con sha256 fissato)
+    ambiente.py prepara                   installa ciò che manca (apt da root o con sudo; binari e strumenti con sha256 fissato)
     ambiente.py esegui [-- comando]       avvia i servizi, esporta le variabili, esegue, spegne tutto; esce col codice del comando
 
 Un file solo e sola libreria standard: si copia su qualunque macchina Linux con Python 3.11 o successivo.
@@ -39,6 +39,35 @@ BINARI = {
                                       "5b97bf816fa820e5e521abec1db19c6161fcca2f666cf4a84e335089c0e83edd", "bao"),
     ("openbao", "2.7.2", "x86_64"): ("https://github.com/openbao/openbao/releases/download/v2.7.2/openbao_2.7.2_linux_amd64.tar.gz",
                                      "582b1f3c2fdc5afd443b2d57a225ef654de75adea609fdb66731fd582a9cbc96", "bao"),
+}
+PBS = "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-"
+# (strumento, versione, architettura): indirizzo, sha256 dell'archivio, cartella degli eseguibili dentro l'archivio
+STRUMENTI = {
+    ("uv", "0.14.0", a): (f"https://github.com/astral-sh/uv/releases/download/0.14.0/uv-{a}-unknown-linux-gnu.tar.gz",
+                          h, f"uv-{a}-unknown-linux-gnu")
+    for a, h in (("aarch64", "8c02faed8eca1fba99194a9ee56c4795ff78d894bb28559cc2898257d7a88fef"),
+                 ("x86_64", "5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9"))
+} | {
+    ("python", v, a): (f"{PBS}{intera}%2B20261215-{a}-unknown-linux-gnu-install_only_stripped.tar.gz", h, "python/bin")
+    for v, intera, a, h in (
+        ("3.12", "3.12.16", "aarch64", "377068f63325422b75679c9c1b3f9a73d5630ea545b289cfe4bc6b969dfd1c20"),
+        ("3.12", "3.12.16", "x86_64", "482ab7e324d42b0701f9ae88a8a86e9591b84a9a89d69e91d760796474609aad"),
+        ("3.13", "3.13.18", "aarch64", "6ba18019c976442543df14609e3c8d32943a85dff417900cea3fc9290a61748d"),
+        ("3.13", "3.13.18", "x86_64", "ff74eb4cbfedf13968cb04545b4626bbcd1c05bf976f7dbaa625cb5143ef44b7"))
+} | {
+    ("node", v, a): (f"https://nodejs.org/dist/v{intera}/node-v{intera}-linux-{suo}.tar.xz", h, f"node-v{intera}-linux-{suo}/bin")
+    for v, intera, a, suo, h in (
+        ("20", "20.20.2", "aarch64", "arm64", "73093db209e4e9e09dd7d15a47aeaab1b74833830df03efa5f942a1122c5fa71"),
+        ("20", "20.20.2", "x86_64", "x64", "df770b2a6f130ed8627c9782c988fda9669fa23898329a61a871e32f965e007d"),
+        ("22", "22.24.0", "aarch64", "arm64", "2c80687029b236cb3db838be270e061391b6cee0bf32ac9aa303a3f15c405152"),
+        ("22", "22.24.0", "x86_64", "x64", "d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2"),
+        ("24", "24.24.0", "aarch64", "arm64", "1d72b6c0f94bed300f455af7a57c373b1b899cf6768c51176b336a200db5de31"),
+        ("24", "24.24.0", "x86_64", "x64", "e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17"))
+} | {
+    # Flutter non pubblica un SDK Linux per aarch64
+    ("flutter", "3.47.4", "x86_64"): ("https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/"
+                                      "flutter_linux_3.47.4-stable.tar.xz",
+                                      "5b45f0ceda99b9bebdc873e7e69f6450aeb4c30f454b505e2e62fc9255a907d3", "flutter/bin"),
 }
 # chiavi proprie, versione predefinita e segnaposto di ogni tipo di servizio
 TIPI = {
@@ -106,7 +135,7 @@ def leggi(testo: str) -> dict:
     except tomllib.TOMLDecodeError as e:
         raise Errore(f"ambiente.toml: {e}") from None
     _chiavi(conf, {"comando": str, "minuti": int, "macchina": str, "kernel": str, "memlock": int, "programmi": dict, "librerie": dict,
-                   "fratelli": dict,
+                   "strumenti": dict, "fratelli": dict,
                    "servizi": dict, "chiedono": dict}, "ambiente.toml")
     _chiavi(conf.get("chiedono", {}), {k: list for k in CAPACITA}, "[chiedono]")
     for k, prove in conf.get("chiedono", {}).items():
@@ -119,6 +148,13 @@ def leggi(testo: str) -> dict:
     _testi(conf.get("programmi", {}), "[programmi]")
     _testi(conf.get("librerie", {}), "[librerie]")
     _testi(conf.get("fratelli", {}), "[fratelli]")
+    _testi(conf.get("strumenti", {}), "[strumenti]")
+    for nome, versione in conf.get("strumenti", {}).items():
+        if note := sorted({v for n, v, _ in STRUMENTI if n == nome}):
+            if versione not in note:
+                raise Errore(f"[strumenti]: {nome} {versione} non previsto (noti: {', '.join(note)})")
+        else:
+            raise Errore(f"[strumenti]: «{nome}» ignoto (noti: {', '.join(sorted({n for n, _, _ in STRUMENTI}))})")
     for k, v in conf.get("fratelli", {}).items():
         if v.startswith("/") or ".." in v.split("/"):
             raise Errore(f"[fratelli]: «{k}» deve essere \"<repo>/<percorso>\"")
@@ -188,6 +224,16 @@ def _binario(s: dict) -> Path | None:
     return next((c / nome for c in _cartelle_binari() if (c / nome).exists()), None)
 
 
+def _strumento(nome: str, versione: str) -> tuple[str, str, Path | None]:
+    """(indirizzo, sha256, cartella degli eseguibili se già installato)."""
+    if not (voce := STRUMENTI.get((nome, versione, platform.machine()))):
+        raise Errore(f"{nome} {versione}: nessun archivio per {platform.machine()}; usa un'altra macchina")
+    url, atteso, interna = voce
+    # l'impronta nel nome: se il kit cambia archivio, quello vecchio non vale più
+    casa = f"{nome}-{versione}-{atteso[:8]}"
+    return url, atteso, next((c / casa / interna for c in _cartelle_binari() if (c / casa).exists()), None)
+
+
 def _postgres(versione: str) -> Path | None:
     """La cartella dei binari di quella versione maggiore: quella di Debian, o quella del PATH."""
     if (debian := Path(f"/usr/lib/postgresql/{versione}/bin")).joinpath("initdb").exists():
@@ -222,6 +268,12 @@ def mancanze(conf: dict) -> tuple[list[str], list[str]]:
     for nome, s in _servizi(conf).items():
         if not (_postgres(s["versione"]) if s["tipo"] == "postgres" else _binario(s)):
             installabili.append(f"{s['tipo']} {s['versione']}: serve a [servizi.{nome}]; ambiente.py prepara")
+    for nome, versione in conf.get("strumenti", {}).items():
+        try:
+            if not _strumento(nome, versione)[2]:
+                installabili.append(f"{nome} {versione}: serve a [strumenti]; ambiente.py prepara")
+        except Errore as e:
+            altre.append(str(e))
     for variabile, percorso in _fratelli(conf).items():
         if not percorso.exists():
             altre.append(f"{variabile}: manca {percorso}; clona il repo lì accanto o imposta la variabile")
@@ -274,6 +326,43 @@ def _installa_postgres(versioni: set[str]) -> None:
     _apt(*(f"postgresql-{v}" for v in versioni))
 
 
+def _scarica_fissato(url: str, atteso: str, dest: Path) -> None:
+    """Scarica e confronta l'impronta: prima di quella il file non si apre."""
+    _scarica(url, dest)
+    with open(dest, "rb") as f:
+        trovato = hashlib.file_digest(f, "sha256").hexdigest()
+    if trovato != atteso:
+        raise Errore(f"{url}: sha256 {trovato}, atteso {atteso}")
+
+
+def _installa_strumento(nome: str, versione: str) -> None:
+    url, atteso, presente = _strumento(nome, versione)
+    if presente:
+        return
+    cartella = _cartelle_binari()[-1]
+    cartella.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".scarico-", dir=cartella) as t:
+        scaricato, albero = Path(t) / "scaricato", Path(t) / "albero"
+        _scarica_fissato(url, atteso, scaricato)
+        albero.mkdir()
+        # `tar` di sistema: conserva i collegamenti ed è molto più svelto di tarfile sull'SDK di Flutter
+        r = subprocess.run(["tar", "-xf", scaricato, "-C", albero, "--no-same-owner"], capture_output=True, text=True)
+        if r.returncode:
+            raise Errore(f"{url}: non si estrae: {r.stderr.strip()[-500:]}")
+        scaricato.unlink()
+        if nome == "node":  # pnpm e yarn, alla versione che il progetto fissa in `packageManager`
+            bin = albero / STRUMENTI[nome, versione, platform.machine()][2]
+            r = subprocess.run([bin / "corepack", "enable", "--install-directory", bin], capture_output=True, text=True,
+                               env={**os.environ, "PATH": f"{bin}{os.pathsep}{os.environ['PATH']}"})
+            if r.returncode:
+                raise Errore(f"corepack enable: {(r.stdout + r.stderr).strip()[-500:]}")
+        if nome == "flutter" and not os.geteuid():
+            # scrive dentro il proprio SDK: installato da root, lo userà un altro utente
+            subprocess.run(["chmod", "-R", "a+rwX", albero], check=True)
+        albero.chmod(0o755)
+        albero.rename(cartella / f"{nome}-{versione}-{atteso[:8]}")
+
+
 def _installa_binario(tipo: str, versione: str) -> None:
     voce = BINARI.get((tipo, versione, platform.machine()))
     if not voce:
@@ -283,11 +372,7 @@ def _installa_binario(tipo: str, versione: str) -> None:
     cartella.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".scarico-", dir=cartella) as t:
         scaricato = Path(t) / "scaricato"
-        _scarica(url, scaricato)
-        with open(scaricato, "rb") as f:
-            trovato = hashlib.file_digest(f, "sha256").hexdigest()
-        if trovato != atteso:
-            raise Errore(f"{url}: sha256 {trovato}, atteso {atteso}")
+        _scarica_fissato(url, atteso, scaricato)
         if interno:
             with tarfile.open(scaricato) as tar, open(Path(t) / interno, "wb") as f:
                 shutil.copyfileobj(tar.extractfile(interno), f)
@@ -303,6 +388,8 @@ def prepara(conf: dict) -> list[str]:
     if pacchetti:
         _da_root("apt-get", "update", "-qq")
         _apt(*pacchetti)
+    for nome, versione in conf.get("strumenti", {}).items():
+        _installa_strumento(nome, versione)
     servizi = _servizi(conf).values()
     if postgres := {s["versione"] for s in servizi if s["tipo"] == "postgres" and not _postgres(s["versione"])}:
         _installa_postgres(postgres)
@@ -434,6 +521,8 @@ def esegui(conf: dict, comando: list[str]) -> int:
         try:
             ambiente = {k: str(v) for k, v in _fratelli(conf).items()}
             ambiente["AMBIENTE_QUI"], assenti = non_qui(conf)
+            if strumenti := [str(_strumento(*s)[2]) for s in conf.get("strumenti", {}).items()]:
+                ambiente["PATH"] = os.pathsep.join([*strumenti, os.environ.get("PATH", os.defpath)])
             for nome, s in servizi.items():
                 cartella = Path(t) / nome
                 cartella.mkdir(mode=0o700)
