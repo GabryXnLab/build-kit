@@ -92,7 +92,7 @@ Description=Pulizia delle target cargo di build a mano e agenti (build-kit/local
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/env python3 $kit/pulisci-target.py --soglia-gb $soglia_gb --critica-gb $critica_gb --attesa 240 --forza --radice $HOME/repos --radice /tmp --radice $HOME/ci/cache/cargo-target
+ExecStart=/usr/bin/env python3 $kit/pulisci-target.py --soglia-gb $soglia_gb --critica-gb $critica_gb --attesa 240 --forza --radice $HOME/repos --radice /tmp --radice $HOME/.cache --radice $HOME/ci/cache/cargo-target
 Nice=19
 IOSchedulingClass=idle
 EOF
