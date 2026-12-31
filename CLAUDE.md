@@ -32,6 +32,8 @@ scripts/guardia-pubblico.sh       # dati personali nei file tracciati: nessun ri
 locale/installa.sh --verifica        # stato di sccache, timer e disco delle build a mano, senza cambiare nulla
 bash locale/tests/test-coda.sh       # semaforo di gx-cargo con un cargo finto: cartella unica, slot, transizione
 bash locale/tests/test-soglie.sh     # installa.sh legge le soglie di disco da igiene/soglie.env, non le scrive
+python3 -B -m unittest discover -s ambiente/tests         # contratto di ambiente.toml, esegui, segnali
+ambiente/tests/servizi.sh            # Postgres, Garage e OpenBao veri in un contenitore podman (~25 s, scarica ~300 MB)
 bash locale/tests/test-pulisci-target.sh  # pulizia delle target: disposizione di cargo fino a 1.99 e da 1.100
 ```
 
@@ -48,6 +50,7 @@ bash locale/tests/test-pulisci-target.sh  # pulizia delle target: disposizione d
 | Esito su Telegram | `notify/` (copia pubblica di `ci-bot/notify`) | sotto, «Il repo è pubblico» |
 | Più build in un colpo (`gh workflow run`) | `bin/ci-batch` (tabella `TARGETS`) | `README.it.md` §Per chi lo mantiene |
 | Build Rust e Gradle a mano e degli agenti sulla macchina: sccache su disco (lo strato S3 è spento: bucket rimosso), linker lld, semaforo di compilazione (`cargo` → `gx-cargo`, al più max(2, core/2) cargo che compilano insieme; cartella dei lock e numero di slot hanno la stessa regola di `tachys`, si cambiano insieme), pulizia delle target, sorveglianza di sccache | `locale/` | intestazioni di `installa.sh`, `gx-cargo`, `gx-sccache`, `pulisci-target.py`, `sorveglia-sccache.py` |
+| Prove su qualunque macchina: `ambiente.toml` (programmi, repo fratelli, Postgres/Garage/OpenBao usa e getta) e il suo kit | `ambiente/ambiente.py` | sotto, §Prove su qualunque macchina; formato in `README.it.md` §ambiente |
 | Pubblicare un progetto: repo privato + specchio pubblico (sync, scanner, secret, checklist) | `public-sync/`, `.github/workflows/public-sync.yml`, `templates/publish/` | [`docs/pubblicare.md`](docs/pubblicare.md) |
 
 ## Architettura delle build
@@ -172,6 +175,20 @@ parallelo e cache della macchina in comune. `runner: github` resta l'eccezione.
    perché no. Il controllo rapido è `ci-batch --list` più un `diff` fra i wrapper.
 6. **Si misura prima e dopo**: tempi per step (`gh run view <id> --json jobs`) e, dentro
    la build, il log verboso con i tempi (per Flutter `-v`, per Gradle `--profile`).
+
+## Prove su qualunque macchina (`ambiente/`)
+
+I test di un progetto devono girare su una VM, un job di Cloud Run o un contenitore appena creato, non solo dove è nato:
+
+- Ogni progetto dichiara in `ambiente.toml` ciò che i test chiedono alla macchina; ciò che manca è un errore prima della build,
+  mai un test saltato in silenzio.
+- I test sono ermetici: niente `~/.config`, niente servizi della macchina, niente porte fisse.
+- Un percorso non parte mai da `$HOME/repos`: un file di un altro repo si dichiara in `[fratelli]` e si legge dalla variabile.
+- Un servizio si raggiunge solo dalle variabili dichiarate; se sono già impostate il kit usa quel servizio e non ne avvia un altro.
+- Una syscall recente ha un ripiego (AWS CodeBuild ha il kernel 4.14); `kernel = "…"` solo se il ripiego è impossibile.
+- `ambiente.py` resta un file solo, di sola libreria standard e valido per Python 3.11: chi lancia su macchine esterne lo copia da `origin/main`.
+- Una versione nuova di Garage o OpenBao è una voce di `BINARI` con lo sha256 delle due architetture (Garage non pubblica
+  checksum: si confronta con il binario dell'immagine ufficiale), poi `servizi.sh`.
 
 ## Convenzioni
 

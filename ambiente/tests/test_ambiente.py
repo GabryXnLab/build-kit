@@ -1,0 +1,118 @@
+"""Contratto di `ambiente.toml` e comportamento di `esegui`, senza rete né servizi veri (quelli: servizi.sh)."""
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+KIT = Path(__file__).resolve().parent.parent / "ambiente.py"
+sys.path.insert(0, str(KIT.parent))
+import ambiente  # noqa: E402
+
+PG = '[servizi.pg]\ntipo = "postgres"\nesporta = { PROVA_PG = "postgres://postgres:{password}@127.0.0.1:{porta}/postgres" }\n'
+
+
+class Dichiarazione(unittest.TestCase):
+    def test_accetta_il_contratto_intero(self):
+        conf = ambiente.leggi('comando = "true"\nminuti = 20\nmacchina = "arm"\nkernel = "5.3"\n[programmi]\nzip = "zip"\n'
+                              '[fratelli]\nVETTORI = "altro/vettori"\n' + PG +
+                              '[servizi.s3]\ntipo = "garage"\nfile = { PROVA_S3 = ["URL={endpoint}", "B={bucket}"] }\n'
+                              '[servizi.v]\ntipo = "openbao"\nchiavi = ["prova"]\nesporta = { T = "{token}" }\n')
+        self.assertEqual(("18", "2.5.0"), (conf["servizi"]["pg"]["versione"], conf["servizi"]["s3"]["versione"]))
+
+    def test_rifiuta_gli_errori_di_scrittura(self):
+        for testo, atteso in {
+            'comandi = "x"': "chiave ignota", 'minuti = "20"': "int", 'kernel = "nuovo"': "kernel",
+            '[programmi]\nzip = 1': "testo", '[fratelli]\nX = "../fuori"': "fratelli",
+            '[servizi.a]\ntipo = "mysql"': "tipo", '[servizi.a]\ntipo = "garage"': "nessuno saprebbe",
+            '[servizi.a]\ntipo = "garage"\nversione = "9"\nesporta = { X = "{endpoint}" }': "non prevista",
+            '[servizi.a]\ntipo = "garage"\nchiavi = ["x"]\nesporta = { X = "{endpoint}" }': "chiave ignota",
+            PG.replace("{porta}", "{port}"): "segnaposto", '[fratelli]\nPROVA_PG = "a/b"\n' + PG: "due volte",
+        }.items():
+            with self.subTest(testo), self.assertRaisesRegex(ambiente.Errore, atteso):
+                ambiente.leggi(testo)
+
+    def test_ogni_versione_ha_le_due_architetture(self):
+        for tipo, versione, _ in ambiente.BINARI:
+            for arch in ("aarch64", "x86_64"):
+                self.assertRegex(ambiente.BINARI[tipo, versione, arch][1], "^[0-9a-f]{64}$")
+
+    def test_variabile_presente_vince(self):
+        conf = ambiente.leggi(PG + '[fratelli]\nVETTORI = "manca/davvero"\n')
+        with mock.patch.dict(os.environ, {"PROVA_PG": "postgres://mio", "VETTORI": "/miei"}):
+            self.assertEqual(({}, ([], [])), (ambiente._servizi(conf), ambiente.mancanze(conf)))
+
+    def test_variabili_impostate_a_metà(self):
+        conf = ambiente.leggi('[servizi.s]\ntipo = "garage"\nesporta = { AA = "{endpoint}", BB = "{chiave}" }')
+        with mock.patch.dict(os.environ, {"AA": "x"}), self.assertRaisesRegex(ambiente.Errore, "BB manca"):
+            ambiente._servizi(conf)
+
+
+class Comandi(unittest.TestCase):
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.dir = Path(t.name) / "progetto"
+        self.dir.mkdir()
+
+    def lancia(self, *argomenti, toml=None, **ambiente_extra):
+        if toml is not None:
+            (self.dir / "ambiente.toml").write_text(toml)
+        return subprocess.run([sys.executable, "-B", KIT, *argomenti], cwd=self.dir, capture_output=True, text=True,
+                              env={**os.environ, **ambiente_extra})
+
+    def test_verifica_elenca_tutto(self):
+        r = self.lancia("verifica", toml='kernel = "99.1"\n[programmi]\nnon-esiste-mai = "pacco"\n[fratelli]\nVETTORI = "altro/v"\n')
+        self.assertEqual((1, 3), (r.returncode, len(r.stdout.splitlines())), r.stdout + r.stderr)
+        self.assertIn("apt install pacco", r.stdout)
+        self.assertIn(f"{self.dir.parent}/altro/v", r.stdout)
+
+    def test_esegui_non_parte_se_manca_qualcosa(self):
+        r = self.lancia("esegui", "--", "touch partito", toml='[programmi]\nnon-esiste-mai = "pacco"')
+        self.assertEqual((ambiente.NON_PRONTO, False), (r.returncode, (self.dir / "partito").exists()))
+
+    def test_esegui_esporta_i_fratelli_e_riporta_il_codice(self):
+        (self.dir.parent / "altro").mkdir()
+        r = self.lancia("esegui", toml='comando = "echo $V; exit 7"\n[fratelli]\nV = "altro"\n')
+        self.assertEqual((7, f"{self.dir.parent}/altro"), (r.returncode, r.stdout.strip()))
+
+    def test_fratelli_accanto_al_repo_principale_anche_da_un_worktree(self):
+        g = ["git", "-C", str(self.dir), "-c", "user.name=x", "-c", "user.email=x@x"]
+        for c in (["init", "-q"], ["commit", "-q", "--allow-empty", "-m", "c"], ["worktree", "add", "-q", "sotto/wt"]):
+            subprocess.run([*g, *c], check=True)
+        (self.dir.parent / "altro").mkdir()
+        self.dir /= "sotto/wt"
+        self.assertEqual(0, self.lancia("verifica", toml='[fratelli]\nV = "altro"\n').returncode)
+
+    def test_senza_file_esegue_e_basta(self):
+        self.assertEqual("ab c", self.lancia("esegui", "--", "printf", "%s", "ab c").stdout)
+        self.assertEqual(ambiente.NON_PRONTO, self.lancia("esegui").returncode)
+
+    def test_un_segnale_ferma_anche_i_nipoti(self):
+        p = subprocess.Popen([sys.executable, "-B", KIT, "esegui", "--", "sleep 300 & echo $! >nipote; wait"], cwd=self.dir)
+        for _ in range(100):
+            if (f := self.dir / "nipote").exists() and f.read_text().strip():
+                break
+            time.sleep(0.05)
+        p.send_signal(signal.SIGTERM)
+        self.assertEqual(128 + signal.SIGTERM, p.wait(15))
+        stato = Path(f"/proc/{f.read_text().strip()}/stat")
+        self.assertTrue(not stato.exists() or ") Z " in stato.read_text())
+
+
+class Binari(unittest.TestCase):
+    def test_sha_sbagliato_non_si_installa(self):
+        with tempfile.TemporaryDirectory() as t:
+            finto = lambda url, dest: dest.write_bytes(b"manomesso")  # noqa: E731
+            with mock.patch.object(ambiente, "_scarica", finto), mock.patch.object(ambiente, "_cartelle_binari", lambda: [Path(t)]), \
+                 mock.patch("platform.machine", return_value="x86_64"), self.assertRaisesRegex(ambiente.Errore, "sha256"):
+                ambiente._installa_binario("garage", "2.5.0")
+            self.assertEqual([], os.listdir(t))
+
+
+if __name__ == "__main__":
+    unittest.main()

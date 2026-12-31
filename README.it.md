@@ -90,6 +90,7 @@ Per una build Flutter, Expo, Tauri o Android nativa completa non servono queste 
 | [`notify`](notify/action.yml) | azione | inizio ed esito su Telegram, con gli artefatti allegati |
 | [`public-sync`](public-sync/action.yml) + [reusable](.github/workflows/public-sync.yml) | azione + reusable | specchio pubblico di un repo privato, con scanner anti-fuga |
 | [`templates/publish/`](templates/publish/) | template | wrapper del sync e build/release dello specchio per Flutter, Tauri ed Expo |
+| [`ambiente`](ambiente/ambiente.py) | script | i test di un progetto su qualunque macchina: requisiti dichiarati, servizi usa e getta |
 | [`bin/ci-batch`](bin/ci-batch) | script | lancia in un colpo le build di più progetti dell'org |
 
 ## Riferimento
@@ -183,6 +184,56 @@ Output: `message_id` (con `status: started`).
 - I pulsanti (Annulla, Rilancia, Solo falliti, Senza cache, Errore, Risolvi con AI, Rimanda artefatti) sono callback per il bot che li riceve: funzionano con il bot CI dell'org, con un altro bot restano muti. Il pulsante «Log», un semplice link al run, funziona con qualsiasi bot.
 
 </details>
+
+### `ambiente`: i test su qualunque macchina
+
+Un progetto dichiara in `ambiente.toml`, alla radice, ciò che i suoi test chiedono alla macchina. Ogni chiave è facoltativa, una
+chiave ignota è un errore.
+
+```toml
+comando = "cargo test --workspace --locked --no-fail-fast"
+minuti = 20                 # con `macchina`, per chi lancia su macchine esterne
+macchina = "arm"
+kernel = "5.3"              # minimo, solo se inevitabile
+
+[programmi]                 # comando nel PATH = pacchetti apt
+zip = "zip"
+
+[fratelli]                  # variabile = "<repo>/<percorso>", accanto a questo repo o in $AMBIENTE_FRATELLI
+VETTORI = "altro-repo/vettori/modelli.json"
+
+[servizi.pg]                # nome libero
+tipo = "postgres"
+versione = "18"             # predefinita
+parametri = { wal_level = "logical" }
+esporta = { TEST_PG = "postgres://postgres:{password}@127.0.0.1:{porta}/postgres" }
+
+[servizi.s3]
+tipo = "garage"
+file = { TEST_S3 = ["ENDPOINT={endpoint}", "BUCKET={bucket}"] }   # la variabile punta a un file con queste righe
+
+[servizi.vault]
+tipo = "openbao"
+chiavi = ["prova"]          # chiavi transit; il token usa solo queste
+file = { TEST_VAULT = ["VAULT_ADDR={endpoint}", "VAULT_TOKEN={token}"] }
+```
+
+| Tipo | Versioni | Segnaposto |
+| :--- | :--- | :--- |
+| `postgres` | ogni maggiore di apt.postgresql.org | `{porta}` `{password}` (superutente `postgres`) |
+| `garage` | 2.5.0 | `{endpoint}` `{regione}` `{bucket}` `{chiave}` `{segreto}` |
+| `openbao` | 2.7.2 (in memoria) | `{endpoint}` `{token}` |
+
+```bash
+ambiente.py verifica                # tutto ciò che manca, una riga per voce con il rimedio; esce 1
+ambiente.py prepara                 # lo installa: apt (da root o con sudo -n), binari con sha256 fissato
+ambiente.py esegui [-- comando]     # avvia i servizi, esporta, esegue, spegne anche su segnale; esce col codice del comando
+```
+
+- Una variabile già impostata vince: il suo servizio non parte. Impostarne solo alcune dello stesso servizio è un errore.
+- `esegui` esce 90 se la macchina non è pronta: il comando non è partito. Postgres rifiuta root: `prepara` da root, `esegui` da utente.
+- I servizi stanno su `127.0.0.1`, porta libera e cartella temporanea; Postgres parte con `max_connections = 300` e senza `fsync`.
+- Solo Linux aarch64 e x86_64, Python 3.11 o successivo.
 
 ## Specchio pubblico (`public-sync`)
 

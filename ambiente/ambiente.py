@@ -1,0 +1,435 @@
+#!/usr/bin/env python3
+"""Ciò che i test di un progetto chiedono alla macchina, dichiarato in `ambiente.toml`. Formato e uso: README.it.md §ambiente.
+
+    ambiente.py verifica                  elenca tutto ciò che manca, con il rimedio; esce 1
+    ambiente.py prepara                   installa ciò che manca (apt da root o con sudo; binari con sha256 fissato)
+    ambiente.py esegui [-- comando]       avvia i servizi, esporta le variabili, esegue, spegne tutto; esce col codice del comando
+
+Un file solo e sola libreria standard: si copia su qualunque macchina Linux con Python 3.11 o successivo.
+"""
+import hashlib
+import json
+import os
+import platform
+import re
+import secrets
+import shlex
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import tomllib
+import urllib.request
+from pathlib import Path
+
+NON_PRONTO = 90  # `esegui`: la macchina non è pronta, il comando non è partito
+ATTESA_S = 60
+# (tipo, versione, architettura): indirizzo, sha256 del file scaricato, eseguibile dentro l'archivio
+BINARI = {
+    ("garage", "2.5.0", "aarch64"): ("https://garagehq.deuxfleurs.fr/_releases/v2.5.0/aarch64-unknown-linux-musl/garage",
+                                     "69b6040cef428b993500c17dd0d0c1240acf2f3f667b9b05ceba4b9660db4e8c", None),
+    ("garage", "2.5.0", "x86_64"): ("https://garagehq.deuxfleurs.fr/_releases/v2.5.0/x86_64-unknown-linux-musl/garage",
+                                    "2ff667286217cd73ebcb1c03af993822365000441dfe31a80cb64c5189a9dea8", None),
+    ("openbao", "2.7.2", "aarch64"): ("https://github.com/openbao/openbao/releases/download/v2.7.2/openbao_2.7.2_linux_arm64.tar.gz",
+                                      "5b97bf816fa820e5e521abec1db19c6161fcca2f666cf4a84e335089c0e83edd", "bao"),
+    ("openbao", "2.7.2", "x86_64"): ("https://github.com/openbao/openbao/releases/download/v2.7.2/openbao_2.7.2_linux_amd64.tar.gz",
+                                     "582b1f3c2fdc5afd443b2d57a225ef654de75adea609fdb66731fd582a9cbc96", "bao"),
+}
+# chiavi proprie, versione predefinita e segnaposto di ogni tipo di servizio
+TIPI = {
+    "postgres": ({"parametri": dict}, "18", ("porta", "password")),
+    "garage": ({}, "2.5.0", ("endpoint", "regione", "bucket", "chiave", "segreto")),
+    "openbao": ({"chiavi": list}, "2.7.2", ("endpoint", "token")),
+}
+
+
+class Errore(Exception):
+    pass
+
+
+# --- dichiarazione
+
+def _chiavi(tabella: dict, ammesse: dict, dove: str) -> None:
+    for k, v in tabella.items():
+        if k not in ammesse:
+            raise Errore(f"{dove}: chiave ignota «{k}» (ammesse: {', '.join(ammesse)})")
+        if not isinstance(v, ammesse[k]) or isinstance(v, bool):
+            raise Errore(f"{dove}: «{k}» deve essere {ammesse[k].__name__}")
+
+
+def _testi(tabella: dict, dove: str) -> None:
+    for k, v in tabella.items():
+        if not isinstance(v, str) or not v:
+            raise Errore(f"{dove}: «{k}» deve essere un testo")
+
+
+def _modelli(servizio: dict) -> dict:
+    """{variabile: righe} di `esporta` e `file`."""
+    return {**{k: [v] for k, v in servizio.get("esporta", {}).items()}, **servizio.get("file", {})}
+
+
+def leggi(testo: str) -> dict:
+    try:
+        conf = tomllib.loads(testo)
+    except tomllib.TOMLDecodeError as e:
+        raise Errore(f"ambiente.toml: {e}") from None
+    _chiavi(conf, {"comando": str, "minuti": int, "macchina": str, "kernel": str, "programmi": dict, "fratelli": dict,
+                   "servizi": dict}, "ambiente.toml")
+    if not re.fullmatch(r"\d+(\.\d+)*", conf.get("kernel", "0")):
+        raise Errore("ambiente.toml: «kernel» deve essere come \"5.3\"")
+    _testi(conf.get("programmi", {}), "[programmi]")
+    _testi(conf.get("fratelli", {}), "[fratelli]")
+    for k, v in conf.get("fratelli", {}).items():
+        if v.startswith("/") or ".." in v.split("/"):
+            raise Errore(f"[fratelli]: «{k}» deve essere \"<repo>/<percorso>\"")
+    viste = list(conf.get("fratelli", {}))
+    for nome, s in conf.get("servizi", {}).items():
+        dove = f"[servizi.{nome}]"
+        if not isinstance(s, dict) or s.get("tipo") not in TIPI:
+            raise Errore(f"{dove}: «tipo» deve essere uno fra {', '.join(TIPI)}")
+        proprie, versione, segnaposto = TIPI[s["tipo"]]
+        _chiavi(s, {"tipo": str, "versione": str, "esporta": dict, "file": dict, **proprie}, dove)
+        s.setdefault("versione", versione)
+        note = {v for t, v, _ in BINARI if t == s["tipo"]}
+        if note and s["versione"] not in note or not re.fullmatch(r"[\d.]+", s["versione"]):
+            raise Errore(f"{dove}: versione {s['versione']} non prevista (note: {', '.join(note) or 'solo il numero, es. 18'})")
+        _testi(s.get("esporta", {}), dove)
+        if not all(re.fullmatch(r"[\w-]+", str(c)) for c in s.get("chiavi", [])):
+            raise Errore(f"{dove}: «chiavi» sono nomi di lettere, cifre e trattini")
+        for variabile, righe in _modelli(s).items():
+            if not isinstance(righe, list):
+                raise Errore(f"{dove}: «{variabile}» deve essere un elenco di righe")
+            for riga in righe:
+                try:
+                    str(riga).format(**dict.fromkeys(segnaposto, ""))
+                except (KeyError, IndexError, ValueError):
+                    raise Errore(f"{dove}: segnaposto sbagliato in «{riga}» (ammessi: {{{'}, {'.join(segnaposto)}}})") from None
+        if not _modelli(s):
+            raise Errore(f"{dove}: senza «esporta» né «file» nessuno saprebbe dov'è")
+        viste += _modelli(s)
+    if doppie := {v for v in viste if viste.count(v) > 1}:
+        raise Errore(f"ambiente.toml: variabile dichiarata due volte: {', '.join(doppie)}")
+    return conf
+
+
+def _servizi(conf: dict) -> dict:
+    """Quelli da avviare: se le sue variabili sono già nell'ambiente, il servizio c'è già."""
+    scelti = {}
+    for nome, s in conf.get("servizi", {}).items():
+        presenti = {v: bool(os.environ.get(v)) for v in _modelli(s)}
+        if any(presenti.values()) and not all(presenti.values()):
+            raise Errore(f"[servizi.{nome}]: impostate solo in parte: {', '.join(v for v, c in presenti.items() if not c)} manca")
+        if not any(presenti.values()):
+            scelti[nome] = s
+    return scelti
+
+
+# --- ciò che c'è e ciò che manca
+
+def _radice_fratelli() -> Path:
+    """La cartella che contiene i nostri repo: quella del repo principale, anche da un worktree."""
+    if data := os.environ.get("AMBIENTE_FRATELLI"):
+        return Path(data)
+    r = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], capture_output=True, text=True)
+    return Path(r.stdout.strip()).parent.parent if r.returncode == 0 else Path.cwd().parent
+
+
+def _fratelli(conf: dict) -> dict[str, Path]:
+    return {k: _radice_fratelli() / v for k, v in conf.get("fratelli", {}).items() if not os.environ.get(k)}
+
+
+def _cartelle_binari() -> list[Path]:
+    utente = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "ambiente"
+    return [Path("/usr/local/lib/ambiente"), *([utente] if os.geteuid() else [])]
+
+
+def _binario(s: dict) -> Path | None:
+    nome = f"{s['tipo']}-{s['versione']}"
+    return next((c / nome for c in _cartelle_binari() if (c / nome).exists()), None)
+
+
+def _postgres(versione: str) -> Path | None:
+    """La cartella dei binari di quella versione maggiore: quella di Debian, o quella del PATH."""
+    if (debian := Path(f"/usr/lib/postgresql/{versione}/bin")).joinpath("initdb").exists():
+        return debian
+    if trovato := shutil.which("postgres"):
+        r = subprocess.run([trovato, "--version"], capture_output=True, text=True)
+        if re.search(rf"\) {re.escape(versione)}\b", r.stdout):
+            return Path(trovato).resolve().parent
+    return None
+
+
+def mancanze(conf: dict) -> tuple[list[str], list[str]]:
+    """Ciò che `prepara` sa installare e ciò che no."""
+    installabili, altre = [], []
+    for comando, pacchetto in conf.get("programmi", {}).items():
+        if not shutil.which(comando):
+            installabili.append(f"{comando}: non è nel PATH; apt install {pacchetto}")
+    for nome, s in _servizi(conf).items():
+        if not (_postgres(s["versione"]) if s["tipo"] == "postgres" else _binario(s)):
+            installabili.append(f"{s['tipo']} {s['versione']}: serve a [servizi.{nome}]; ambiente.py prepara")
+    for variabile, percorso in _fratelli(conf).items():
+        if not percorso.exists():
+            altre.append(f"{variabile}: manca {percorso}; clona il repo lì accanto o imposta la variabile")
+    numeri = lambda v: [int(n) for n in re.findall(r"\d+", v)[:3]]  # noqa: E731
+    if numeri(platform.release()) < numeri(conf.get("kernel", "0")):
+        altre.append(f"kernel {platform.release()}: serve almeno {conf['kernel']}; usa un'altra macchina")
+    return installabili, altre
+
+
+# --- preparazione
+
+def _da_root(*comando: str, dati: str | None = None) -> None:
+    if os.geteuid():
+        comando = ("sudo", "-n", *comando)
+    try:
+        r = subprocess.run(comando, input=dati, capture_output=True, text=True)
+    except FileNotFoundError as e:
+        raise Errore(f"{e.filename} non c'è: serve Debian o Ubuntu, da root o con sudo") from None
+    if r.returncode:
+        raise Errore(f"{shlex.join(comando)}\n{(r.stdout + r.stderr).strip()[-1500:]}")
+
+
+def _apt(*pacchetti: str) -> None:
+    _da_root("env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-qq", "-y", "--no-install-recommends", *pacchetti)
+
+
+def _scarica(url: str, dest: Path) -> None:
+    try:
+        with urllib.request.urlopen(url, timeout=60) as r, open(dest, "wb") as f:
+            shutil.copyfileobj(r, f)
+    except OSError as e:
+        raise Errore(f"{url}: {e}") from None
+
+
+def _installa_postgres(versioni: set[str]) -> None:
+    with tempfile.TemporaryDirectory(prefix="ambiente-") as t:
+        _scarica("https://www.postgresql.org/media/keys/ACCC4CF8.asc", Path(t) / "chiave")
+        chiave = (Path(t) / "chiave").read_text()
+    codice = platform.freedesktop_os_release()["VERSION_CODENAME"]
+    _da_root("tee", "/usr/share/keyrings/ambiente-pgdg.asc", dati=chiave)
+    _da_root("tee", "/etc/apt/sources.list.d/ambiente-pgdg.list", dati="deb [signed-by=/usr/share/keyrings/ambiente-pgdg.asc] "
+             f"https://apt.postgresql.org/pub/repos/apt {codice}-pgdg main\n")
+    _da_root("apt-get", "update", "-qq")
+    _apt("postgresql-common")
+    # niente cluster di sistema: si usano solo i binari
+    _da_root("sed", "-ri", r"s/^#?\s*create_main_cluster\b.*/create_main_cluster = false/", "/etc/postgresql-common/createcluster.conf")
+    _apt(*(f"postgresql-{v}" for v in versioni))
+
+
+def _installa_binario(tipo: str, versione: str) -> None:
+    voce = BINARI.get((tipo, versione, platform.machine()))
+    if not voce:
+        raise Errore(f"{tipo} {versione}: nessun binario per {platform.machine()}")
+    url, atteso, interno = voce
+    cartella = _cartelle_binari()[-1]
+    cartella.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".scarico-", dir=cartella) as t:
+        scaricato = Path(t) / "scaricato"
+        _scarica(url, scaricato)
+        with open(scaricato, "rb") as f:
+            trovato = hashlib.file_digest(f, "sha256").hexdigest()
+        if trovato != atteso:
+            raise Errore(f"{url}: sha256 {trovato}, atteso {atteso}")
+        if interno:
+            with tarfile.open(scaricato) as tar, open(Path(t) / interno, "wb") as f:
+                shutil.copyfileobj(tar.extractfile(interno), f)
+            scaricato = Path(t) / interno
+        scaricato.chmod(0o755)
+        scaricato.replace(cartella / f"{tipo}-{versione}")
+
+
+def prepara(conf: dict) -> list[str]:
+    """Installa e restituisce ciò che manca ancora."""
+    pacchetti = [p for c, ps in conf.get("programmi", {}).items() if not shutil.which(c) for p in ps.split()]
+    if pacchetti:
+        _da_root("apt-get", "update", "-qq")
+        _apt(*pacchetti)
+    servizi = _servizi(conf).values()
+    if postgres := {s["versione"] for s in servizi if s["tipo"] == "postgres" and not _postgres(s["versione"])}:
+        _installa_postgres(postgres)
+    for tipo, versione in {(s["tipo"], s["versione"]) for s in servizi if s["tipo"] != "postgres" and not _binario(s)}:
+        _installa_binario(tipo, versione)
+    return sum(mancanze(conf), [])
+
+
+# --- servizi usa e getta: ognuno restituisce il processo e i valori dei segnaposto
+
+def _porte(n: int) -> list[int]:
+    prese = [socket.create_server(("127.0.0.1", 0)) for _ in range(n)]
+    porte = [p.getsockname()[1] for p in prese]
+    for p in prese:
+        p.close()
+    return porte
+
+
+def _avvia(comando: list, registro: Path, accesi: list, spegni=signal.SIGTERM, **ambiente) -> None:
+    with open(registro, "wb") as f:
+        # sessione propria: il Ctrl-C del terminale deve fermare prima i test, poi i servizi
+        p = subprocess.Popen(comando, stdin=subprocess.DEVNULL, stdout=f, stderr=f, start_new_session=True, cwd=registro.parent,
+                             env={**os.environ, **ambiente})
+    accesi.append((p, spegni))
+
+
+def _attendi(pronto, registro: Path, accesi: list) -> None:
+    fine = time.monotonic() + ATTESA_S
+    while not pronto():
+        if accesi[-1][0].poll() is not None or time.monotonic() > fine:
+            coda = "\n".join(registro.read_text(errors="replace").splitlines()[-15:])
+            raise Errore(f"{registro.stem} non è partito:\n{coda}")
+        time.sleep(0.1)
+
+
+def _http(url: str, corpo: dict | None = None, **intestazioni) -> dict:
+    richiesta = urllib.request.Request(url, None if corpo is None else json.dumps(corpo).encode(), intestazioni)
+    # senza proxy: è la macchina stessa
+    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(richiesta, timeout=10) as r:
+        testo = r.read()
+    return json.loads(testo) if testo.startswith(b"{") else {}
+
+
+def _risponde(url: str) -> bool:
+    try:
+        _http(url)
+        return True
+    except OSError:
+        return False
+
+
+def _avvia_postgres(s: dict, t: Path, accesi: list) -> dict:
+    binari, (porta,), password = _postgres(s["versione"]), _porte(1), secrets.token_hex(16)
+    (t / "password").write_text(password)
+    r = subprocess.run([binari / "initdb", "-D", t / "dati", "-U", "postgres", "--auth=scram-sha-256", f"--pwfile={t / 'password'}",
+                        "-E", "UTF8", "--locale=C.UTF-8", "--no-sync"], capture_output=True, text=True)
+    if r.returncode:
+        raise Errore(f"initdb: {r.stderr.strip()[-1500:]}")
+    # i dati si buttano: senza fsync i test vanno più veloci
+    parametri = {"max_connections": 300, "fsync": "off", "full_page_writes": "off", **s.get("parametri", {}),
+                 "listen_addresses": "127.0.0.1", "port": porta, "unix_socket_directories": ""}
+    opzioni = [x for k, v in parametri.items() for x in ("-c", f"{k}={str(v).lower() if isinstance(v, bool) else v}")]
+    _avvia([binari / "postgres", "-D", t / "dati", *opzioni], t / "postgres.log", accesi, spegni=signal.SIGINT)
+    _attendi(lambda: subprocess.run([binari / "pg_isready", "-q", "-h", "127.0.0.1", "-p", str(porta)]).returncode == 0,
+             t / "postgres.log", accesi)
+    return {"porta": porta, "password": password}
+
+
+def _avvia_garage(s: dict, t: Path, accesi: list) -> dict:
+    s3, rpc, admin = _porte(3)
+    chiave, segreto = "GK" + secrets.token_hex(12), secrets.token_hex(32)
+    (t / "garage.toml").write_text(f'''metadata_dir = "{t}/meta"
+data_dir = "{t}/dati"
+db_engine = "sqlite"
+replication_factor = 1
+rpc_bind_addr = "127.0.0.1:{rpc}"
+rpc_public_addr = "127.0.0.1:{rpc}"
+rpc_secret = "{secrets.token_hex(32)}"
+[s3_api]
+s3_region = "garage"
+api_bind_addr = "127.0.0.1:{s3}"
+root_domain = ".s3.garage.localhost"
+[admin]
+api_bind_addr = "127.0.0.1:{admin}"
+''')
+    _avvia([_binario(s), "-c", t / "garage.toml", "server", "--single-node", "--default-bucket"], t / "garage.log", accesi,
+           GARAGE_DEFAULT_ACCESS_KEY=chiave, GARAGE_DEFAULT_SECRET_KEY=segreto, GARAGE_DEFAULT_BUCKET="prova")
+    _attendi(lambda: _risponde(f"http://127.0.0.1:{admin}/health"), t / "garage.log", accesi)
+    return {"endpoint": f"http://127.0.0.1:{s3}", "regione": "garage", "bucket": "prova", "chiave": chiave, "segreto": segreto}
+
+
+def _avvia_openbao(s: dict, t: Path, accesi: list) -> dict:
+    (porta,), radice = _porte(1), secrets.token_hex(16)
+    endpoint = f"http://127.0.0.1:{porta}"
+    _avvia([_binario(s), "server", "-dev", "-dev-no-store-token", f"-dev-listen-address=127.0.0.1:{porta}"], t / "openbao.log",
+           accesi, BAO_DEV_ROOT_TOKEN_ID=radice, HOME=str(t))
+    _attendi(lambda: _risponde(f"{endpoint}/v1/sys/health"), t / "openbao.log", accesi)
+    chiedi = lambda percorso, corpo: _http(f"{endpoint}/v1/{percorso}", corpo, **{"X-Vault-Token": radice})  # noqa: E731
+    chiedi("sys/mounts/transit", {"type": "transit"})
+    regole = ['path "auth/token/lookup-self" { capabilities = ["read"] }', 'path "auth/token/renew-self" { capabilities = ["update"] }']
+    for c in s.get("chiavi", []):
+        chiedi(f"transit/keys/{c}", {"type": "aes256-gcm96"})
+        regole += [f'path "transit/{verbo}/{c}" {{ capabilities = ["update"] }}' for verbo in ("encrypt", "decrypt")]
+    chiedi("sys/policies/acl/ambiente", {"policy": "\n".join(regole)})
+    # il token vede solo quelle chiavi: i test possono provare anche il rifiuto sulle altre
+    token = chiedi("auth/token/create-orphan", {"policies": ["ambiente"], "period": "24h", "no_default_policy": True})
+    return {"endpoint": endpoint, "token": token["auth"]["client_token"]}
+
+
+def esegui(conf: dict, comando: list[str]) -> int:
+    servizi = _servizi(conf)
+    voci = sum(mancanze(conf), [])
+    if not os.geteuid() and any(s["tipo"] == "postgres" for s in servizi.values()):
+        voci.append("postgres: non parte da root; lancia `esegui` come utente normale")
+    if voci:
+        print("\n".join(f"ambiente: manca {v}" for v in voci), file=sys.stderr)
+        return NON_PRONTO
+
+    def ferma(segnale, _):
+        raise SystemExit(128 + segnale)
+    segnali = [s for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP) if signal.getsignal(s) != signal.SIG_IGN]
+    for s in segnali:
+        signal.signal(s, ferma)
+    accesi, figlio = [], None
+    with tempfile.TemporaryDirectory(prefix="ambiente-", ignore_cleanup_errors=True) as t:
+        try:
+            ambiente = {k: str(v) for k, v in _fratelli(conf).items()}
+            for nome, s in servizi.items():
+                cartella = Path(t) / nome
+                cartella.mkdir(mode=0o700)
+                valori = {"postgres": _avvia_postgres, "garage": _avvia_garage, "openbao": _avvia_openbao}[s["tipo"]](s, cartella, accesi)
+                ambiente |= {k: v.format(**valori) for k, v in s.get("esporta", {}).items()}
+                for k, righe in s.get("file", {}).items():
+                    (cartella / f"{k}.env").write_text("".join(str(r).format(**valori) + "\n" for r in righe))
+                    ambiente[k] = str(cartella / f"{k}.env")
+            figlio = subprocess.Popen(comando, env={**os.environ, **ambiente}, process_group=0)
+            codice = figlio.wait()
+            return codice if codice >= 0 else 128 - codice
+        finally:
+            for s in segnali:
+                signal.signal(s, signal.SIG_IGN)
+            if figlio and figlio.returncode is None:
+                _spegni(figlio, signal.SIGTERM, gruppo=True)
+            for p, segnale in reversed(accesi):
+                _spegni(p, segnale)
+
+
+def _spegni(p: subprocess.Popen, segnale: int, gruppo: bool = False) -> None:
+    try:
+        os.killpg(p.pid, segnale) if gruppo else p.send_signal(segnale)
+        p.wait(10)
+    except subprocess.TimeoutExpired:
+        pass
+    except ProcessLookupError:
+        return
+    try:
+        os.killpg(p.pid, signal.SIGKILL)  # chi è rimasto del suo gruppo
+    except ProcessLookupError:
+        pass
+    p.wait()
+
+
+def principale(argv: list[str]) -> int:
+    if not argv or argv[0] not in ("verifica", "prepara", "esegui") or (len(argv) > 1 and (argv[0] != "esegui" or argv[1] != "--")):
+        print(__doc__, file=sys.stderr)
+        return 2
+    try:
+        file = Path("ambiente.toml")
+        conf = leggi(file.read_text(encoding="utf-8")) if file.exists() else {}
+        if argv[0] == "esegui":
+            comando = argv[2:] or ([conf["comando"]] if "comando" in conf else [])
+            if not comando:
+                raise Errore("nessun comando: né dopo `--` né in ambiente.toml")
+            return esegui(conf, ["bash", "-eo", "pipefail", "-c", comando[0]] if len(comando) == 1 else comando)
+        voci = prepara(conf) if argv[0] == "prepara" else sum(mancanze(conf), [])
+        print("\n".join(f"ambiente: manca {v}" for v in voci) or "ambiente: pronto")
+        return 1 if voci else 0
+    except (Errore, OSError) as e:
+        print(f"ambiente: {e}", file=sys.stderr)
+        return NON_PRONTO if argv[0] == "esegui" else 1
+
+
+if __name__ == "__main__":
+    sys.exit(principale(sys.argv[1:]))
