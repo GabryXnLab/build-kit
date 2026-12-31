@@ -108,6 +108,19 @@ class Comandi(unittest.TestCase):
         stato = Path(f"/proc/{f.read_text().strip()}/stat")
         self.assertTrue(not stato.exists() or ") Z " in stato.read_text())
 
+    def test_prove_impossibili_qui(self):
+        testo = '[chiedono]\nrender = ["a::esterni m::uno", "a::esterni m::due"]\ncgroup = ["b tre"]\n'
+        conf = ambiente.leggi(testo)
+        with mock.patch.dict(ambiente.CAPACITA, render=("un nodo di render", lambda: False), cgroup=("un cgroup", lambda: True)):
+            filtro, righe = ambiente.non_qui(conf)
+        self.assertEqual("not ((binary_id(a::esterni) & test(=m::uno)) | (binary_id(a::esterni) & test(=m::due)))", filtro)
+        self.assertEqual(["2 non eseguiti qui, manca un nodo di render: a::esterni m::uno, a::esterni m::due"], righe)
+        with mock.patch.dict(ambiente.CAPACITA, render=("", lambda: True), cgroup=("", lambda: True)):
+            self.assertEqual(("all()", []), ambiente.non_qui(conf))
+        for largo in ('render = ["dmabuf"]', 'render = ["a::esterni m::*"]', 'render = []', 'gpu = ["a b"]'):
+            with self.subTest(largo), self.assertRaises(ambiente.Errore):
+                ambiente.leggi("[chiedono]\n" + largo)
+
 
 class Binari(unittest.TestCase):
     def test_sha_sbagliato_non_si_installa(self):

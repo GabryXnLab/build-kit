@@ -202,6 +202,10 @@ zip = "zip"
 [librerie]                  # modulo pkg-config = pacchetti apt (anche quelli caricati solo a runtime)
 "libudev" = "libudev-dev"
 
+[chiedono]                  # prove che vogliono ciò che una macchina in affitto può non avere, col nome intero di nextest
+cgroup = ["mio-crate::esterni prova_col_cgroup"]              # un cgroup v2 diverso da «/»
+render = ["mio-crate::esterni grafica::prova_col_nodo"]       # /dev/dri/renderD*
+
 [fratelli]                  # variabile = "<repo>/<percorso>", accanto a questo repo o in $AMBIENTE_FRATELLI
 VETTORI = "altro-repo/vettori/modelli.json"
 
@@ -234,6 +238,8 @@ ambiente.py esegui [-- comando]     # avvia i servizi, esporta, esegue, spegne a
 ```
 
 - Una variabile già impostata vince: il suo servizio non parte. Impostarne solo alcune dello stesso servizio è un errore.
+- `[chiedono]`: dove la capacità manca, `esegui` toglie quelle sole prove dal filtro in `$AMBIENTE_QUI` (nel comando:
+  `cargo nextest run -E "${AMBIENTE_QUI:-all()}"`) e chiude con «N non eseguiti qui, manca …». Dove c'è, girano.
 - `esegui` esce 90 se la macchina non è pronta: il comando non è partito. Postgres rifiuta root: `prepara` da root, `esegui` da utente.
 - I servizi stanno su `127.0.0.1`, porta libera e cartella temporanea; Postgres parte con `max_connections = 300` e senza `fsync`.
 - Solo Linux aarch64 e x86_64, Python 3.11 o successivo.

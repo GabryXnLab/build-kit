@@ -51,6 +51,33 @@ class Errore(Exception):
     pass
 
 
+# --- prove che chiedono ciò che una macchina in affitto può non avere
+
+def _cgroup_proprio() -> bool:
+    try:
+        return any(r.startswith("0::") and r != "0::/" for r in Path("/proc/self/cgroup").read_text().splitlines())
+    except OSError:
+        return False
+
+
+CAPACITA = {
+    "cgroup": ("un cgroup v2 proprio", _cgroup_proprio),
+    "render": ("un nodo di render", lambda: any(os.access(n, os.R_OK | os.W_OK) for n in Path("/dev/dri").glob("renderD*"))),
+}
+
+
+def non_qui(conf: dict) -> tuple[str, list[str]]:
+    """Filtro di nextest che toglie le sole prove impossibili su questa macchina, e una riga per capacità mancante."""
+    tolte, righe = [], []
+    for k, prove in conf.get("chiedono", {}).items():
+        nome, presente = CAPACITA[k]
+        if not presente():
+            tolte += prove
+            righe.append(f"{len(prove)} non eseguiti qui, manca {nome}: {', '.join(prove)}")
+    filtro = " | ".join("(binary_id({}) & test(={}))".format(*p.split()) for p in tolte)
+    return f"not ({filtro})" if filtro else "all()", righe
+
+
 # --- dichiarazione
 
 def _chiavi(tabella: dict, ammesse: dict, dove: str) -> None:
@@ -79,7 +106,11 @@ def leggi(testo: str) -> dict:
         raise Errore(f"ambiente.toml: {e}") from None
     _chiavi(conf, {"comando": str, "minuti": int, "macchina": str, "kernel": str, "programmi": dict, "librerie": dict,
                    "fratelli": dict,
-                   "servizi": dict}, "ambiente.toml")
+                   "servizi": dict, "chiedono": dict}, "ambiente.toml")
+    _chiavi(conf.get("chiedono", {}), {k: list for k in CAPACITA}, "[chiedono]")
+    for k, prove in conf.get("chiedono", {}).items():
+        if not prove or not all(isinstance(v, str) and re.fullmatch(r"[\w-]+(::[\w-]+)? [\w:]+", v) for v in prove):
+            raise Errore(f"[chiedono]: «{k}» vuole nomi interi come li scrive nextest, \"crate::binario modulo::prova\"")
     if not re.fullmatch(r"\d+(\.\d+)*", conf.get("kernel", "0")):
         raise Errore("ambiente.toml: «kernel» deve essere come \"5.3\"")
     _testi(conf.get("programmi", {}), "[programmi]")
@@ -388,6 +419,7 @@ def esegui(conf: dict, comando: list[str]) -> int:
     with tempfile.TemporaryDirectory(prefix="ambiente-", ignore_cleanup_errors=True) as t:
         try:
             ambiente = {k: str(v) for k, v in _fratelli(conf).items()}
+            ambiente["AMBIENTE_QUI"], assenti = non_qui(conf)
             for nome, s in servizi.items():
                 cartella = Path(t) / nome
                 cartella.mkdir(mode=0o700)
@@ -398,6 +430,8 @@ def esegui(conf: dict, comando: list[str]) -> int:
                     ambiente[k] = str(cartella / f"{k}.env")
             figlio = subprocess.Popen(comando, env={**os.environ, **ambiente}, process_group=0)
             codice = figlio.wait()
+            for riga in assenti:  # in fondo, dove si legge: un verde parziale non deve passare per intero
+                print(f"ambiente: {riga}", flush=True)
             return codice if codice >= 0 else 128 - codice
         finally:
             for s in segnali:
