@@ -199,6 +199,9 @@ kernel = "5.3"              # minimo, solo se inevitabile
 [programmi]                 # comando nel PATH = pacchetti apt
 zip = "zip"
 
+[librerie]                  # modulo pkg-config = pacchetti apt (anche quelli caricati solo a runtime)
+"libudev" = "libudev-dev"
+
 [fratelli]                  # variabile = "<repo>/<percorso>", accanto a questo repo o in $AMBIENTE_FRATELLI
 VETTORI = "altro-repo/vettori/modelli.json"
 

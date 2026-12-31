@@ -65,6 +65,11 @@ class Comandi(unittest.TestCase):
         return subprocess.run([sys.executable, "-B", KIT, *argomenti], cwd=self.dir, capture_output=True, text=True,
                               env={**os.environ, **ambiente_extra})
 
+    def test_libreria_assente_si_dichiara(self):
+        r = self.lancia("verifica", toml='[librerie]\nnon-esiste-mai = "pacco-dev"\n')
+        self.assertEqual(1, r.returncode, r.stdout + r.stderr)
+        self.assertIn("apt install pacco-dev", r.stdout)
+
     def test_verifica_elenca_tutto(self):
         r = self.lancia("verifica", toml='kernel = "99.1"\n[programmi]\nnon-esiste-mai = "pacco"\n[fratelli]\nVETTORI = "altro/v"\n')
         self.assertEqual((1, 3), (r.returncode, len(r.stdout.splitlines())), r.stdout + r.stderr)

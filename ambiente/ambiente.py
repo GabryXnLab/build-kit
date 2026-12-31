@@ -77,11 +77,13 @@ def leggi(testo: str) -> dict:
         conf = tomllib.loads(testo)
     except tomllib.TOMLDecodeError as e:
         raise Errore(f"ambiente.toml: {e}") from None
-    _chiavi(conf, {"comando": str, "minuti": int, "macchina": str, "kernel": str, "programmi": dict, "fratelli": dict,
+    _chiavi(conf, {"comando": str, "minuti": int, "macchina": str, "kernel": str, "programmi": dict, "librerie": dict,
+                   "fratelli": dict,
                    "servizi": dict}, "ambiente.toml")
     if not re.fullmatch(r"\d+(\.\d+)*", conf.get("kernel", "0")):
         raise Errore("ambiente.toml: «kernel» deve essere come \"5.3\"")
     _testi(conf.get("programmi", {}), "[programmi]")
+    _testi(conf.get("librerie", {}), "[librerie]")
     _testi(conf.get("fratelli", {}), "[fratelli]")
     for k, v in conf.get("fratelli", {}).items():
         if v.startswith("/") or ".." in v.split("/"):
@@ -163,12 +165,21 @@ def _postgres(versione: str) -> Path | None:
     return None
 
 
+def _librerie(conf: dict) -> dict[str, str]:
+    """{modulo pkg-config: pacchetti} di quelle assenti; senza pkg-config mancano tutte."""
+    pc = shutil.which("pkg-config")
+    return {m: p for m, p in conf.get("librerie", {}).items()
+            if not pc or subprocess.run([pc, "--exists", m], capture_output=True).returncode}
+
+
 def mancanze(conf: dict) -> tuple[list[str], list[str]]:
     """Ciò che `prepara` sa installare e ciò che no."""
     installabili, altre = [], []
     for comando, pacchetto in conf.get("programmi", {}).items():
         if not shutil.which(comando):
             installabili.append(f"{comando}: non è nel PATH; apt install {pacchetto}")
+    for modulo, pacchetti in _librerie(conf).items():
+        installabili.append(f"{modulo}: pkg-config non la trova; apt install {pacchetti}")
     for nome, s in _servizi(conf).items():
         if not (_postgres(s["versione"]) if s["tipo"] == "postgres" else _binario(s)):
             installabili.append(f"{s['tipo']} {s['versione']}: serve a [servizi.{nome}]; ambiente.py prepara")
@@ -246,6 +257,7 @@ def _installa_binario(tipo: str, versione: str) -> None:
 def prepara(conf: dict) -> list[str]:
     """Installa e restituisce ciò che manca ancora."""
     pacchetti = [p for c, ps in conf.get("programmi", {}).items() if not shutil.which(c) for p in ps.split()]
+    pacchetti += [p for ps in _librerie(conf).values() for p in ps.split()]
     if pacchetti:
         _da_root("apt-get", "update", "-qq")
         _apt(*pacchetti)
